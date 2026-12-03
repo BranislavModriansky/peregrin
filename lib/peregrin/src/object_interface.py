@@ -335,12 +335,27 @@ class DataObject(Calc):
         return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
 
 
-    def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kwargs):
-        """Plot the angular distribution from the stored Spots_df."""
-        from .graphs.visualize.angular_distribution import polar_distribution
+    def plot_vonmises_pdf_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
+        """Plot the von Mises PDF from the stored Spots_df."""
+        from .graphs.visualize.polar_distribution.polar_distribution import vonmises_pdf
 
         data = track_data if track_data is not None else self.spots_df
-        return polar_distribution(data, **kwargs)
+        return vonmises_pdf.plot_colormesh(data, **kwargs)
+
+    def plot_vonmises_pdf_area(self, track_data: pl.DataFrame = None, **kwargs):
+        """Plot the von Mises PDF as an area plot from the stored Spots_df."""
+        from .graphs.visualize.polar_distribution.polar_distribution import vonmises_pdf
+
+        data = track_data if track_data is not None else self.spots_df
+        return vonmises_pdf.plot_area(data, **kwargs)
+    
+
+    # def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kwargs):
+    #     """Plot the angular distribution from the stored Spots_df."""
+    #     from .graphs.visualize.polar_distribution.polar_distribution import polar_distribution
+
+    #     data = track_data if track_data is not None else self.spots_df
+    #     return polar_distribution(data, **kwargs)
 
     def superviolins(
         self,

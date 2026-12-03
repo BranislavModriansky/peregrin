@@ -1,10 +1,12 @@
+from dataclasses import dataclass
 import numpy as np
 import polars as pl
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
 from typing import Any, Literal, Optional
-from scipy import stats
+from scipy.stats import vonmises
+from scipy.special import i0
 
 from ..painter import retrieve_cmap
 from ..params import GraphParams as GP
@@ -25,9 +27,73 @@ from ..._pckg_log import log
 
 
 
+@dataclass
+class Vonmises:
+
+    theta: np.ndarray
+    kappa: int
+    angles: np.ndarray
+
+    def __init__(self, theta: np.ndarray, kappa: int, angles: np.ndarray):
+        self.theta = theta
+        self.kappa = kappa
+        self.angles = angles
+
+    @property
+    def __call__(self) -> dict[str, np.ndarray]:
+        return {
+            'vonmises.pdf': {
+                'bounds': self.bounds['pdf'],
+                'func': self.pdf,
+            },
+            'vonmises.cdf': {
+                'bounds': self.bounds['cdf'],
+                'func': self.cdf
+            }
+        }
+
+    @property
+    def pdf(self) -> np.ndarray:
+        return np.mean(
+            vonmises.pdf(self.theta[:, None], self.kappa, loc=self.angles),
+            axis=1
+        )
+
+    @property
+    def cdf(self) -> np.ndarray:
+        return np.mean(
+            vonmises.cdf(self.theta[:, None], self.kappa, loc=self.angles),
+            axis=1
+        )
+
+    @property
+    def bounds(self) -> dict[str, tuple[float, float]]:
+        """
+        Returns exact analytical (vmin, vmax) bounds for the von Mises PDF and CDF
+        over a full 2*pi period (valid for 0 <= kappa <= 700).
+        """
+        if not (0 <= self.kappa <= 700):
+            log(f"Invalid <kappa = {self.kappa}> value. Must be between 0 and 700.", class_="ValueError")
+
+        denom = 2 * np.pi * i0(self.kappa)
+        pdf_min = np.exp(-self.kappa) / denom  # Minimum at x = mu +/- pi
+        pdf_max = np.exp(self.kappa) / denom   # Maximum at x = mu
+
+        return {
+            "pdf": (float(pdf_min), float(pdf_max)),
+            "cdf": (0.0, 1.0),
+        }
+
+
+
+
+
+
+
 class PolarDistribution:
 
-    LINESPACE = 1440
+    THETA_LINESPACE = 1440
+    KAPPA = 25
 
     def __self__(): ...
 
@@ -41,12 +107,13 @@ class PolarDistribution:
     ):
         
         data = ensure_polars(data).clone()
+
         if is_empty(data):
             return GraphFormatter(self)
+        
         if categories:
             data = categorize(data, categories)
         
-        self.normalize = kw.get('normalize', 'globally')
         self.weight = kw.get('weight', None)  # column name for weighting, e.g. 'Track displacement'
 
         self.kw = kw
@@ -63,6 +130,10 @@ class PolarDistribution:
         data = self._check_df(data)
 
         self.angles  = self._get_angles(data)
+        if self.angles.size < 2:
+            log(f"Input array has less than 2 valid data points: {self.angles.size}", class_="InsufficientDataError")
+            return None
+        
         self.weights = self._get_weights(data)
 
         fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
@@ -81,10 +152,11 @@ class PolarDistribution:
 
     def gaussian_kde_colormesh(self, fig, ax) -> plt.Figure:
 
-        # kappa = self._bandwidth_to_kappa()
-        kappa = self.kw.get('kappa', 25)
+        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
+        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
+        kappa = self.kw.get('kappa', self.KAPPA)
 
-        self.theta, self.density = self._theta_density(self.angles, kappa)
+        self._vonmises(theta, kappa)
         self._density_norm()
 
         # D_THETA = 2 * np.pi / self.LINESPACE
@@ -372,35 +444,6 @@ class PolarDistribution:
         self.kwargs['r_loc'] = r_loc
 
 
-    def _arrange_data(self, wrap: bool = True) -> None:
-        self.data = Categorizer(
-            data=self.data,
-            conditions=self.conditions,
-            replicates=self.replicates,
-            noticequeue=self.noticequeue
-        )()
-
-        angles = np.asarray(self.data['Direction mean'], dtype=float)
-        angles = angles % (2 * np.pi) if wrap else angles
-
-        valid_angles = np.isfinite(angles)
-        if not np.all(valid_angles):
-            dropped = int((~valid_angles).sum())
-            self.data = self.data.iloc[valid_angles].copy()
-            angles = angles[valid_angles]
-            Reporter(Level.warning, f"Ignored {dropped} rows with invalid direction values.", noticequeue=self.noticequeue)
-
-        self.angles = angles
-
-        # Extract weights for the current subset
-        if self.weight_by is not None and self.weight_by in self.data.columns:
-            w = np.asarray(self.data[self.weight_by], dtype=float)
-            w = np.where(np.isfinite(w), w, np.nan)
-            w_sum = np.nansum(w)
-            self.weights = w / w_sum if w_sum > 0 else np.ones(w.size) / max(w.size, 1)
-        else:
-            self.weights = None
-
     def _get_weights_for(self, data: pl.DataFrame) -> np.ndarray | None:
         """Extract and normalize weights from an arbitrary DataFrame (used for global normalization)."""
         if self.weight_by is not None and self.weight_by in data.columns:
@@ -411,97 +454,72 @@ class PolarDistribution:
         return None
 
 
-    def _theta_density(self, a: np.ndarray, kappa: int = 25, n: int = None) -> tuple[np.ndarray, np.ndarray]:
+    def _vonmises_bounds(self, kappa: int = 25) -> dict[str, tuple[float, float]]:
         """
-        Parameters:
-        -----------
-        a: array-like
-            Input angles in radians.
-        kappa: int, default 25
-            Concentration parameter for the von Mises distribution.
-        n: int, optional
-            Number of points to evaluate the density on. If None, defaults to 360 for smoothness.
-
-        Returns
-        -------
-        theta : np.ndarray
-            Array of angles at which the density is evaluated.
-        density : np.ndarray
-            Array of density values corresponding to `theta`.
+        Returns exact analytical (vmin, vmax) bounds for the von Mises PDF and CDF
+        over a full 2*pi period (valid for 0 <= kappa <= 700).
         """
+        if not (0 <= kappa <= 700):
+            log(f"Invalid <kappa = {kappa}> value. Must be between 0 and 700.", class_="ValueError")
 
-        # check = np.isfinite(a)
-        # a = a[check]
+        denom = 2 * np.pi * i0(kappa)
+        pdf_min = np.exp(-kappa) / denom  # Minimum at x = mu +/- pi
+        pdf_max = np.exp(kappa) / denom   # Maximum at x = mu
 
-        n = self.LINESPACE if n is None else n
+        return {
+            "pdf_bounds": (float(pdf_min), float(pdf_max)),
+            "cdf_bounds": (0.0, 1.0),
+        }
 
-        if a.size < 2:
-            log(f"Input array has less than 2 valid data points: {a.size}", class_="InsufficientDataWarning")
-            theta = np.linspace(-np.pi, np.pi, n, endpoint=False)
-            density = np.zeros(n, dtype=float)
-        else:
-            theta = np.linspace(0, 2 * np.pi, n, endpoint=False)
-            density = np.mean(
-                stats.vonmises.pdf(theta[:, None], kappa, loc=a),
-                axis=1
-            )
 
-            log(f"Theta range: [{theta[0]:.2f}, {theta[-1]:.2f}].",
-                f"Density range: [{np.nanmin(density):.2f}, {np.nanmax(density):.2f}].",
-                f"Size of the input array: {a.size} valid data points",
-                fmt="info")
-        
+    def _vonmises(self, theta: Optional[np.ndarray] = None, kappa: Optional[float] = None) -> tuple[np.ndarray, np.ndarray]:
+        vonmises_bounds = self._vonmises_bounds(kappa)
 
-        return theta, density
+        self.result = {
+            'vonmises.pdf': {
+                'bounds': vonmises_bounds['pdf_bounds'],
+                'result': self.vonmises_pdf(theta, kappa)
+            },
+            'vonmises.cdf': {
+                'bounds': vonmises_bounds['cdf_bounds'],
+                'result': self.vonmises_cdf(theta, kappa)
+            }
+        }
 
+    def vonmises_cdf(self, theta: Optional[np.ndarray] = None, kappa: Optional[float] = None) -> np.ndarray:
+        if theta is None:
+            theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
+            theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
+
+        if kappa is None:
+            kappa = self.kw.get('kappa', self.KAPPA)
+
+        return np.mean(
+            vonmises.cdf(theta[:, None], kappa, loc=self.angles),
+            axis=1
+        )
+
+    def vonmises_pdf(self, theta: Optional[np.ndarray] = None, kappa: Optional[float] = None) -> np.ndarray:
+        if theta is None:
+            theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
+            theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
+
+        if kappa is None:
+            kappa = self.kw.get('kappa', self.KAPPA)
+
+        return np.mean(
+            vonmises.pdf(theta[:, None], kappa, loc=self.angles),
+            axis=1
+        )
+
+    @property
+    def vonmises_cdf_bounds(self) -> tuple[float, float]:
+        return (0.0, 1.0)
+
+    def vonmises_pdf_bounds(self) -> tuple[float, float]:
+        kappa = self.kw.get('kappa', self.KAPPA)
+        return self._vonmises_bounds(kappa)['pdf_bounds']
     
-    def _density_norm(self, wrap: bool = True, num_points: int = None) -> None:
-
-        auto_lut_scale = self.kw.get('auto_lut_scale', True)
-
-        if True:  # Placeholder for actual condition, currently always True
-            _min_density = np.min(self.density)
-            _max_density = np.max(self.density)
-        else:
-            # No normalization: normalize by global max but r-axis zooms to local peak
-            all_angles_raw = np.asarray(self.data_cache['Direction mean'], dtype=float)
-            all_angles_raw = all_angles_raw % (2 * np.pi) if wrap else all_angles_raw
-            global_weights = self._get_weights_for(self.data_cache)
-            _, all_density = self._theta_density(all_angles_raw, num_points)
-            _min_density = np.min(all_density)
-            _max_density = np.max(all_density)
-
-        if not auto_lut_scale:
-            _min_density = self.kw.get('min_density', None)
-            _max_density = self.kw.get('max_density', None)
-            if _min_density is None:
-                log("Minimum density not provided -> setting 0.", class_="ValueWarning")
-                _min_density = 0.0
-            if _max_density is None:
-                log("Maximum density not provided -> setting 1.", class_="ValueWarning")
-                _max_density = 1.0
-            if _min_density >= _max_density:
-                log("Minimum density must be less than maximum density -> resetting to 0 and 1.", class_="ValueWarning")
-                _min_density = 0.0
-                _max_density = 1.0
-        
-        self._min_density = _min_density
-        self._max_density = _max_density
-            
-        self.norm = Normalize(self._min_density, self._max_density)
-        if _max_density == 0:
-            self.normalized_density = np.zeros_like(self.density)
-        else:
-            # if self.normalization in ['locally', 'globally']:
-            if True:  # Placeholder for actual condition, currently always True
-                # Local: peak is always 1.0; r-axis goes to 1.0
-                self.normalized_density = self.density
-                log(f"Normalized density range after normalization: [{np.nanmin(self.normalized_density)}, {np.nanmax(self.normalized_density)}]", fmt="info")
-            else:
-                # No normalization: density is divided by global max, but r-axis zooms to local peak
-                self.normalized_density = self.density
-                log(f"Normalized density range after normalization: [{np.nanmin(self.normalized_density)}, {np.nanmax(self.normalized_density)}]", fmt="info")
-        
     # def _polar_hist(self, ax, *, fig = None) -> None:
 
     #     bins = self.kwargs.get('bins', 16)
