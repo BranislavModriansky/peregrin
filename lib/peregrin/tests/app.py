@@ -34,14 +34,14 @@ from peregrin.src.object_interface import create_object
 data_object = create_object( load_data(Path.cwd().resolve() / "lib" / "peregrin" / "tests" / "dummy_data" / "tree", {'id': 'track_id', 't': 'time_point', 'x': 'x_coordinate', 'y': 'y_coordinate'}, spatialunits = 'um', timeunits='s') )
 
 tracks_graph = data_object.plot_tracks(color_by='distance')._repr_html_
-tracks_graph2 = data_object.plot_tracks(color_by='subset', align_start=True)._repr_html_
-# msd_graph = data_object.msd()._repr_html_
+# tracks_graph2 = data_object.plot_tracks(color_by='subset', align_start=True)._repr_html_
+msd_graph = data_object.msd(log=True, linear_fit=True, line=False, scatter='o', scatter_fill = False, alpha=0.65, scatter_size=5)._repr_html_
 
 app_ui = ui.page_fluid(
     ui.row(
         ui.output_ui("tracks"),
-        ui.output_ui("tracks2"),
-        # ui.output_ui("msd")
+        # ui.output_ui("tracks2"),
+        ui.output_ui("msd")
     )
 )
 
@@ -53,17 +53,17 @@ def server(input: Inputs, output: Outputs, session: Session):
             tracks_graph
         )
 
-    @render.ui
-    def tracks2():
-        return ui.HTML(
-            tracks_graph2
-        )
-
     # @render.ui
-    # def msd():
+    # def tracks2():
     #     return ui.HTML(
-    #         msd_graph
+    #         tracks_graph2
     #     )
+
+    @render.ui
+    def msd():
+        return ui.HTML(
+            msd_graph
+        )
 
 
 app = App(app_ui, server)

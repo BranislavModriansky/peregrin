@@ -1,94 +1,224 @@
 from __future__ import annotations
+from turtle import pd
 from typing import *
 from itertools import chain
 from scipy.stats import gaussian_kde
-import traceback
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import matplotlib.pyplot as plt
-# from scipy import stats
 import seaborn as sns
 import matplotlib.lines as mlines
 
-from ...data_handler.categorizer import Painter, Categorizer
-from ...utils import is_empty
-from ...data_compute.data_frames import Stats
+from .._tooltip_toolkit.formatter import GraphFormatter
+from .._tooltip_toolkit.color_formats import matching, qualitative, uniform
+from ..painter import paint
+
+from ..._pckg_log import log
+from ...data_handler.categorizer import categorize
+from ...utils import is_empty, ensure_polars, get_aliases
+from ...data_compute.data_frames import calc
 
 
 
 class SuperPlots:
-    """
-    Complex superplotting class with methods for visualizing data and its distribution across conditions and replicates.
 
-    Parameters
-    ----------
-    data : pd.DataFrame
-        DataFrame containing the data to plot. Must include columns for conditions, replicates, and the statistic of interest.
+    ALIASES = {
+        'fig_size': ['figsize', 'figure_size']
+    }
 
-    statistic : str
-        Name of the column in `data` that contains the values to be plotted.
+    def __init__(self):
+        self.result_ = None
 
-    conditions : list, optional
-        List of conditions for which the data will be plotted.
+    def boxplot(): ...
 
-    replicates : list, optional
-        List of replicates for which the data will be plotted.
-
-    ignore_categories : bool, optional
-        Whether to ignore the categories (conditions and replicates) when plotting. 
-        When set to True, all categories are included in the graph.
-
-    ci_statistic : str, optional
-        One of 'mean' or 'median', specifying for which statistic will the confidence interval be computed.
-
-    bootstrap_method : str, optional
-        Method for computing bootstrap confidence intervals. One of 'percentile' (default), 'basic', 'BCa', or 'studentized'.
-
-    confidence_level : float, optional
-        The confidence level for the confidence intervals. Default is 95.
-
-    n_resamples : int, optional
-        The number of bootstrap resamples to use for computing confidence intervals. Default is 1000.
-    """
-
-
-    def __init__(
-            self, 
-            data: pd.DataFrame, 
-            statistic: str, 
-            conditions: list = None, 
-            replicates: list = None, 
-            *,
-            ignore_categories: bool = True,
-            **kwargs
-        ):
-
-        data = data.copy()
-        self.data = data.reset_index(drop=True)
-        self.statistic = statistic
-        self.conditions = conditions
-        self.replicates = replicates
-
-        self.noticequeue = kwargs.get('noticequeue', None)
-
-        if self._guard():
+    def superviolins(
+        self,
+        data: pl.DataFrame,
+        metric: str,
+        stats: list[str] | str = ['median', 'iqr'],
+        substats: list[str] | str = 'median',
+        categories: Optional[dict[str, list]] = None,
+        grouping_level: Literal['highest', 'lowest'] | str | int | list = 'highest',
+        **kw
+    ):
+        data = ensure_polars(data).clone()
+        if is_empty(data):
+            log("Input DataFrame is empty.", level="error")
             return
-        
-        self.monochrome = kwargs.get('monochrome', False)
-        self.monochrome_color = kwargs.get('monochrome_color', 'cornflowerblue')
 
-        if not ignore_categories:
-            self._arrange_data() 
+        self.kw = get_aliases(kw, self.ALIASES)
 
-        self.ci_statistic = kwargs.get('ci_statistic', 'mean')
-        self.bootstrap_method = kwargs.get('bootstrap_method', 'percentile')
-        self.confidence_level = kwargs.get('confidence_level', 95)
-        self.n_resamples = kwargs.get('n_resamples', 1000)
+        self.figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (5, 5)))
 
-        self.stats = Stats()
+        if categories:
+            data = categorize(data, categories)
 
-        self.instance_kwargs = kwargs
+        if metric not in data.columns:
+            if 'distance' not in data.columns:
+                data = calc.spots(data)
+            data = calc.tracks(data, subset = metric)
+
+        group_keys = calc.get_grouping_level(data.columns, grouping_level)
+        if not group_keys:
+            raise ValueError("No category columns are available for superviolin grouping.")
+
+        group_index = calc.DEFAULT_CATEGORIES.index(group_keys[0])
+        subgroup_key = next(
+            (key for key in reversed(calc.DEFAULT_CATEGORIES[:group_index]) if key in data.columns),
+            group_keys[0],
+        )
+        subgroup_keys = list(dict.fromkeys([subgroup_key, *group_keys]))
+
+        stats = (stats,) if isinstance(stats, str) else tuple(stats)
+        substats = (substats,) if isinstance(substats, str) else tuple(substats)
+        stats = tuple(dict.fromkeys('std' if stat.lower() == 'sd' else stat.lower() for stat in stats))
+        substats = tuple(dict.fromkeys(stat.lower() for stat in substats))
+        supported_stats = {'mean', 'median', 'std', 'iqr', 'sem', 'ci'}
+        if unsupported := set(stats) - supported_stats:
+            raise ValueError(f"Unsupported superviolin statistics: {sorted(unsupported)}.")
+        if unsupported := set(substats) - {'mean', 'median'}:
+            log(f"Unsupported subgroup statistics: {sorted(unsupported)}.", 
+                "Only 'mean' and 'median' are supported.",
+                level="error")
+
+        group_stats, subgroup_stats = self._sv_get_statistics(
+            data, metric, group_keys, subgroup_keys, stats
+        )
+        self.condition_stats = group_stats
+        self.replicate_stats = subgroup_stats
+
+        group_values = [
+            tuple(values)
+            for values in data.select(group_keys).unique(maintain_order=True).iter_rows()
+        ]
+        if len(group_keys) == 1 and categories and group_keys[0] in categories:
+            requested_order = [(value,) for value in categories[group_keys[0]]]
+            present_values = set(group_values)
+            group_values = [value for value in requested_order if value in present_values] + [
+                value for value in group_values if value not in requested_order
+            ]
+
+        subgroup_values = data[subgroup_key].drop_nulls().unique(maintain_order=True).to_list()
+        colors = paint(data, color_by=subgroup_key, color=self.kw.get('color', 'tab10'))
+        positions = [index * 1.25 for index in range(len(group_values))]
+        labels = [
+            str(values[0]) if len(values) == 1
+            else ' / '.join(str(value) for value in values)
+            for values in group_values
+        ]
+        orientation = self.kw.get('orient', 'v')
+        legend_handles = []
+        seen_legend_values = set()
+
+        for position, values in zip(positions, group_values):
+            group_data = self._sv_filter_rows(data, group_keys, values)
+            y_values, densities = self._sv_compute_kde(
+                group_data, metric, subgroup_key, subgroup_values, self.kw.get('bw')
+            )
+            if y_values is not None:
+                handles = self._sv_draw_group(
+                    ax,
+                    position,
+                    y_values,
+                    densities,
+                    subgroup_values,
+                    subgroup_stats,
+                    group_keys,
+                    values,
+                    subgroup_key,
+                    colors,
+                    substats,
+                    seen_legend_values
+                )
+                legend_handles.extend(handles)
+
+            self._sv_skeleton(
+                group_stats, group_keys, values, ax, position, stats, self.kw
+            )
+
+        if orientation == 'v':
+            ax.set_xticks(positions, labels=labels, rotation=345)
+        else:
+            ax.set_yticks(positions, labels=labels)
+
+        if self.kw.get('legend', False) and legend_handles:
+            ax.legend(handles=legend_handles, loc=self.kw.get('legend_loc', 'best'))
+
+        # Cosmetics
+        ax.set_title(self.kw.get('title', ''), fontsize=self.kw.get('title_fontsize', 14),
+                     color=self.kw.get('text_color', 'black'), **self.kw.get('title_kwargs', {}))
+        ax.set_xlabel(self.kw.get('xlabel'), fontsize=self.kw.get('label_fontsize', 12),
+                      color=self.kw.get('text_color', 'black'), **self.kw.get('xlabel_kwargs', {}))
+        ax.set_ylabel(self.kw.get('ylabel'), fontsize=self.kw.get('label_fontsize', 12),
+                      color=self.kw.get('text_color', 'black'), **self.kw.get('ylabel_kwargs', {}))
+        ax.tick_params(axis='y', **self.kw.get('ytickparams', {'length': 1, 'color': 'none'}))
+        ax.tick_params(axis='x', **self.kw.get('xtickparams', {'length': 1, 'color': 'none'}))
+
+        # ax.set_facecolor(self.kw.get('background', 'white'))
+        # self.figure.set_facecolor(self.kw.get('figure_background', 'whitesmoke'))
+        self.figure.tight_layout()
+
+        if self.kw.get('grid', False):
+            ax.grid(True, axis=self.kw.get('grid_axis', 'y'),
+                    color=self.kw.get('grid_color', 'lightgrey'),
+                    linewidth=self.kw.get('grid_linewidth', 1),
+                    alpha=self.kw.get('grid_alpha', 0.25),
+                    linestyle=self.kw.get('grid_linestyle', '-'))
+        else:
+            ax.grid(False)
+
+        return GraphFormatter(self)
+
+    superviolin = superviolins
+
+
+    @staticmethod
+    def _sv_filter_rows(data: pl.DataFrame, keys: list[str], values: tuple[Any, ...]) -> pl.DataFrame:
+        condition = pl.lit(True)
+        for key, value in zip(keys, values):
+            condition = condition & (
+                pl.col(key).is_null() if value is None else pl.col(key) == value
+            )
+        return data.filter(condition)
+
+
+    def _sv_get_statistics(
+        self,
+        data: pl.DataFrame,
+        metric: str,
+        group_keys: list[str],
+        subgroup_keys: list[str],
+        stats: tuple[str, ...],
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+            exprs = (
+                pl.col(metric).count().alias("count"),
+                pl.col(metric).mean().alias("mean"),
+                pl.col(metric).std().alias("std"),
+                pl.col(metric).median().alias("median"),
+                pl.col(metric).quantile(0.25).alias("q25"),
+                pl.col(metric).quantile(0.75).alias("q75"),
+                calc.pl_expr_sem(metric).alias("sem")
+            )
+            group_stats = data.group_by(group_keys, maintain_order=True).agg(*exprs)
+            subgroup_stats = data.group_by(subgroup_keys, maintain_order=True).agg(*exprs)
+
+            if 'ci' in stats:
+                intervals = []
+                for group in data.partition_by(group_keys, maintain_order=True):
+                    intervals.append(calc.ci(
+                        group[metric],
+                        ci_confidence=self.kw.get('ci_confidence', calc.ci_confidence),
+                        ci_statistic=self.kw.get('ci_statistic', calc.ci_statistic),
+                        bootstrap_resamples=self.kw.get('bootstrap_resamples', calc.bootstrap_resamples),
+                        bootstrap_ci_method=self.kw.get('bootstrap_ci_method', calc.bootstrap_ci_method),
+                    ))
+                group_stats = group_stats.with_columns(
+                    pl.Series('ci_low', [interval[0] for interval in intervals], dtype=pl.Float64),
+                    pl.Series('ci_high', [interval[1] for interval in intervals], dtype=pl.Float64),
+                )
+
+            return group_stats, subgroup_stats
 
 
     def hybrid(self, **kwargs) -> plt.Figure:
@@ -165,7 +295,7 @@ class SuperPlots:
         
         return plt.gcf()
 
-    def superviolins(self, **kwargs) -> plt.Figure:
+    def old_superviolins(self, **kwargs) -> plt.Figure:
         """
         Superviolin plot: KDE-stacked stripes per replicate within each condition,
         with skeleton summary stats overlay.
@@ -324,296 +454,310 @@ class SuperPlots:
     # SUPERVIOLINS — internal helpers
     # ================================================================
 
-    def _sv_compute_kde(self, subgroups, unique_reps, subgroup_dict, bw):
-        """Fit KDEs per replicate per condition, stack and normalize."""
+    def _sv_compute_kde(self, group_data, metric, subgroup_key, subgroup_values, bw):
+        """Return aligned subgroup density contributions for one outer category."""
+        subgroup_data = {}
+        finite_values = []
+        for subgroup in subgroup_values:
+            values = np.asarray(
+                group_data.filter(pl.col(subgroup_key) == subgroup)[metric].drop_nulls().to_list(),
+                dtype=float,
+            )
+            values = values[np.isfinite(values)]
+            if values.size:
+                subgroup_data[subgroup] = values
+                finite_values.extend(values.tolist())
 
-        for group in subgroups:
-            px = []
-            norm_wy = []
-            min_cuts = []
-            max_cuts = []
+        if not finite_values:
+            return None, {}
 
-            for r in unique_reps:
-                sub = self.data[
-                    (self.data['Replicate'] == r) & (self.data['Condition'] == group)
-                ][self.statistic].dropna()
-                if sub.empty:
-                    continue
-                min_cuts.append(sub.min())
-                max_cuts.append(sub.max())
+        finite_values = np.asarray(finite_values, dtype=float)
+        value_min = float(np.min(finite_values))
+        value_max = float(np.max(finite_values))
+        value_range = value_max - value_min
+        scale = max(abs(value_min), abs(value_max), 1.0)
+        margin = value_range * 0.05 if value_range else scale * 0.05
+        metric_values = np.linspace(value_min - margin, value_max + margin, 256)
+        bandwidth_fallback = max(value_range * 0.02, scale * 1e-3)
 
-            # If no valid data for this group, fill with empties and skip
-            if not min_cuts or not max_cuts:
-                for r in unique_reps:
-                    norm_wy.append(np.array([]))
-                    px.append(np.array([]))
-                subgroup_dict[group]["norm_wy"] = norm_wy
-                subgroup_dict[group]["px"] = px
-                continue
-
-            min_cuts = sorted(min_cuts)
-            max_cuts = sorted(max_cuts)
-
-            points1 = list(np.linspace(np.nanmin(min_cuts), np.nanmax(max_cuts), num=128))
-            points = sorted(list(set(min_cuts + points1 + max_cuts)))
-
-            for r in unique_reps:
+        weighted_densities = {}
+        sample_count = sum(values.size for values in subgroup_data.values())
+        for subgroup, values in subgroup_data.items():
+            if values.size > 1 and np.ptp(values) > 0:
                 try:
-                    sub = self.data[
-                        (self.data['Replicate'] == r) & (self.data['Condition'] == group)
-                    ][self.statistic]
-                    arr = np.array(sub)
-                    arr = arr[~np.isnan(arr)]
+                    density = gaussian_kde(values, bw_method=bw).evaluate(metric_values)
+                except np.linalg.LinAlgError:
+                    density = None
+            else:
+                density = None
 
-                    kde = gaussian_kde(arr, bw_method=bw)
-                    kde_points = kde.evaluate(points)
+            if density is None:
+                z = (metric_values[:, None] - values[None, :]) / bandwidth_fallback
+                density = np.exp(-0.5 * z**2).mean(axis=1)
+                density /= bandwidth_fallback * np.sqrt(2 * np.pi)
 
-                    idx_min = min_cuts.index(arr.min())
-                    idx_max = max_cuts.index(arr.max())
-                    if idx_min > 0:
-                        for p in range(idx_min):
-                            kde_points[p] = 0
-                    for idx in range(idx_max - len(max_cuts), 0):
-                        if idx_max - len(max_cuts) != -1:
-                            kde_points[idx + 1] = 0
+            weighted_densities[subgroup] = density * (values.size / sample_count)
 
-                    kde_wo_nan = self._sv_interpolate_nan(kde_points)
-                    points_wo_nan = self._sv_interpolate_nan(np.array(points, dtype=float))
-
-                    area = 30
-                    kde_wo_nan = (area / sum(kde_wo_nan)) * kde_wo_nan
-
-                    norm_wy.append(kde_wo_nan)
-                    px.append(points_wo_nan)
-                except ValueError:
-                    norm_wy.append([])
-                    px.append(self._sv_interpolate_nan(np.array(points, dtype=float)))
-
-            px = np.array(px)
-
-            length = max([len(e) for e in norm_wy])
-            norm_wy = [a if len(a) > 0 else np.zeros(length) for a in norm_wy]
-            norm_wy = np.array(norm_wy)
-            norm_wy = np.cumsum(norm_wy, axis=0)
-            try:
-                norm_wy = norm_wy / np.nanmax(norm_wy)
-            except ValueError:
-                pass
-
-            subgroup_dict[group]["norm_wy"] = norm_wy
-            subgroup_dict[group]["px"] = px
+        return metric_values, weighted_densities
 
 
-    @staticmethod
-    def _sv_interpolate_nan(arr):
-        """Interpolate NaN values in a KDE coordinate array."""
-        arr = np.asarray(arr, dtype=float)
-        nan_idx = np.where(np.isnan(arr))
-        if nan_idx[0].size == 0:
-            return arr
-
-        # If the array has fewer than 2 elements, we can't compute diffs
-        if len(arr) < 2:
-            arr[np.isnan(arr)] = 0.0
-            return arr
-
-        diffs = np.diff(arr, axis=0)
-        median_val = np.nanmedian(diffs)
-        # If median_val is itself NaN (all diffs are NaN), fall back to 0
-        if np.isnan(median_val):
-            median_val = 0.0
-
-        idx = nan_idx[0][0]
-        if idx + 1 < len(arr) and not np.isnan(arr[idx + 1]):
-            arr[idx] = arr[idx + 1] - median_val
-        elif idx - 1 >= 0 and not np.isnan(arr[idx - 1]):
-            arr[idx] = arr[idx - 1] + median_val
-        else:
-            arr[idx] = 0.0
-        return arr
-
-
-    @staticmethod
-    def _sv_find_nearest(array, value):
-        """Find the value in array nearest to value."""
-        array = np.asarray(array)
-        idx = (np.abs(array - value)).argmin()
-        return array[idx]
-
-
-    def _sv_single_subgroup(
-        self, ax, group, axis_point, mid_df,
-        unique_reps, subgroup_dict, colors,
-        *, total_width, outline_lw, sep_lw,
-        bullet_lw, bullet_size, orient, _on_legend,
-        rep_markers
+    def _sv_draw_group(
+        self,
+        ax,
+        position,
+        metric_values,
+        densities,
+        subgroup_values,
+        subgroup_stats,
+        group_keys,
+        group_values,
+        subgroup_key,
+        colors,
+        substats,
+        seen_legend_values,
     ):
-        """Plot stacked KDE stripes for one condition."""
-
-        norm_wy = subgroup_dict[group]["norm_wy"]
-        px = subgroup_dict[group]["px"]
-
-        if len(norm_wy) == 0 or len(px) == 0:
-            return
-
-        # Guard: if the last KDE row is all zeros or empty, skip this subgroup
-        if np.asarray(norm_wy[-1]).size == 0 or np.nanmax(np.abs(np.asarray(norm_wy[-1]))) == 0:
-            return
-
-        right_sides = np.array([norm_wy[-1] * -1 + i * 2 for i in norm_wy])
-
-        new_wy = []
-        for i in range(len(px)):
-            if i == 0:
-                newline = np.append(norm_wy[-1] * -1, np.flipud(right_sides[i]))
-            else:
-                newline = np.append(right_sides[i - 1], np.flipud(right_sides[i]))
-            new_wy.append(newline)
-        new_wy = np.array(new_wy)
-
-        outline_vals = np.append(px[-1], np.flipud(px[-1]))
-        append_param = np.flipud(norm_wy[-1]) * -1
-        outline_pos = np.append(norm_wy[-1], append_param) * total_width + axis_point
-
-        # Guard: if outline arrays ended up empty, skip
-        if outline_pos.size == 0 or outline_vals.size == 0:
-            return
-
-        # Close the outline if endpoints don't match
-        if outline_pos[0] != outline_pos[-1]:
-            xval = round(outline_pos[0], 4)
-            yval = outline_vals[0]
-            outline_pos = np.insert(outline_pos, 0, xval)
-            outline_pos = np.insert(outline_pos, outline_pos.size, xval)
-            outline_vals = np.insert(outline_vals, 0, yval)
-            outline_vals = np.insert(outline_vals, outline_vals.size, yval)
-
-        for i, rep in enumerate(unique_reps):
-            reshaped_vals = np.append(px[i - 1], np.flipud(px[i - 1]))
-            mid_val = mid_df[mid_df['Replicate'] == rep][self.statistic].values
-            reshaped_pos = new_wy[i] * total_width + axis_point
-
-            lbl = "" if rep in _on_legend else rep
-            if lbl:
-                _on_legend.append(rep)
-
-            # Draw stripe and separator
-            if orient == 'v':
-                ax.plot(reshaped_pos, reshaped_vals, c="k", linewidth=sep_lw)
-                ax.fill(reshaped_pos, reshaped_vals, color=colors[i], label=lbl, linewidth=sep_lw)
-            else:
-                ax.plot(reshaped_vals, reshaped_pos, c="k", linewidth=sep_lw)
-                ax.fill(reshaped_vals, reshaped_pos, color=colors[i], label=lbl, linewidth=sep_lw)
-
-            # Replicate bullet
-            if rep_markers:
-                if mid_val.size > 0:
-                    rx = pd.to_numeric(np.asarray(reshaped_vals).reshape(-1), errors='coerce')
-                    arr_finite = rx[np.isfinite(rx)]
-                    if arr_finite.size == 0:
-                        continue
-                    nearest = self._sv_find_nearest(arr_finite, float(mid_val[0]))
-                    idx = np.where(rx == nearest)
-                    if idx[0].size < 2:
-                        j = int(np.argmin(np.abs(rx - nearest)))
-                        idx = (np.array([max(j - 1, 0), j]),)
-                    pos_vals = reshaped_pos[idx]
-                    pos_val = pos_vals[0] + ((pos_vals[1] - pos_vals[0]) / 2)
-
-                    if orient == 'v':
-                        ax.scatter(pos_val, mid_val[0], facecolors=colors[i],
-                                edgecolors="black", linewidth=bullet_lw,
-                                zorder=10, marker="o", s=bullet_size)
-                    else:
-                        ax.scatter(mid_val[0], pos_val, facecolors=colors[i],
-                                edgecolors="black", linewidth=bullet_lw,
-                                zorder=10, marker="o", s=bullet_size)
-
-        # Draw outline
-        if orient == 'v':
-            ax.plot(outline_pos, outline_vals, color="black", linewidth=outline_lw)
-        else:
-            ax.plot(outline_vals, outline_pos, color="black", linewidth=outline_lw)
+        """Draw one parent violin as adjacent, colored subgroup density bands."""
+        orientation = self.kw.get('orientation', 'v')
+        violin_kw = self.kw.get('violin_kw', {})
+        violin_lw = violin_kw.get('lw', 1)
 
 
-    def _sv_skeleton(self, ax, subgroups, tick_positions, kwargs):
-        """Draw mean/median lines and error bars on the superviolin x-axis (0, 2, 4, ...)."""
+        total_density = np.sum(list(densities.values()), axis=0)
+        maximum = float(np.max(total_density))
+        if not np.isfinite(maximum) or maximum <= 0:
+            return []
 
-        orient = kwargs.get('orient', 'v')
-        error_type = kwargs.get('error_type', 'sd')
+        half_width = self.kw.get('total_width', 0.8) / 2
+        left_edge = -half_width * total_density / maximum
+        boundary = left_edge.copy()
+        legend_handles = []
 
-        for i, cond in enumerate(subgroups):
-            pos = tick_positions[i]
-            row = self.condition_stats[self.condition_stats['Condition'] == cond]
-            if row.empty:
+        for subgroup in subgroup_values:
+            density = densities.get(subgroup)
+            if density is None:
                 continue
 
-            cond_mean = row['mean'].values[0]
-            cond_median = row['median'].values[0]
-            # cond_count = row['count'].values[0]
+            right_edge = boundary + 2 * half_width * density / maximum
+            label = str(subgroup) if subgroup not in seen_legend_values else '_nolegend_'
+            artist = ax.fill_betweenx(
+                metric_values,
+                position + boundary,
+                position + right_edge,
+                facecolor=colors[subgroup],
+                edgecolor='black',
+                linewidth=violin_lw,
+                label=label,
+                zorder=2,
+            )
+            x_pos, y_pos = (position + right_edge, metric_values) if orientation == 'v' else (metric_values, position + right_edge)
+            ax.plot(
+                x_pos, 
+                y_pos, 
+                color='black',
+                linewidth=violin_lw, 
+                zorder=3
+            )
 
-            # Error value
-            if error_type == 'sem' and 'sem' in row.columns:
-                err = row['sem'].values[0]
-            elif error_type == 'ci' and 'ci' in row.columns:
-                err = row['ci'].values[0]
+            if subgroup not in seen_legend_values:
+                legend_handles.append(artist)
+                seen_legend_values.add(subgroup)
+
+            if self.kw.get('rep_markers', True):
+                stats_row = self._sv_filter_rows(
+                    subgroup_stats,
+                    [*group_keys, subgroup_key],
+                    (*group_values, subgroup),
+                )
+                if not is_empty(stats_row):
+                    for stat in substats:
+                        value = stats_row[stat][0]
+                        if value is None or not np.isfinite(value):
+                            continue
+                        index = int(np.argmin(np.abs(metric_values - value)))
+                        marker_position = position + (boundary[index] + right_edge[index]) / 2
+                        x_pos, y_pos = (marker_position, value) if orientation == 'v' else (value, marker_position)
+                        
+                        ax.scatter(
+                            x_pos,
+                            y_pos, 
+                            facecolors="#00000020",
+                            edgecolors='black', 
+                            linewidth=self.kw.get('bullet_lw', 1.5), 
+                            zorder=10,
+                            marker={'mean': 'o', 'median': 'D'}[stat], 
+                            s=self.kw.get('bullet_size', 7) * 10,
+                        )
+
+            boundary = right_edge
+
+        outer_width = half_width * total_density / maximum
+        if orientation == 'v':
+            ax.plot(position - outer_width, metric_values, color='black',
+                    linewidth=violin_lw, zorder=4)
+            ax.plot(position + outer_width, metric_values, color='black',
+                    linewidth=violin_lw, zorder=4)
+        else:
+            ax.plot(metric_values, position - outer_width, color='black',
+                    linewidth=violin_lw, zorder=4)
+            ax.plot(metric_values, position + outer_width, color='black',
+                    linewidth=violin_lw, zorder=4)
+
+        return legend_handles
+
+
+    def _sv_skeleton(self, group_stats, group_keys, group_values, ax, position, stats, kwargs):
+        """Draw selected parent-level summary statistics over a superviolin."""
+        skeleton_kw = self.kw.get('skeleton_kw', {})
+        skeleton_color = skeleton_kw.get('color', 'black')
+        skeleton_lw = skeleton_kw.get('lw', 2)
+
+        skeleton_mean_kw = skeleton_kw.get('mean', {})
+        if 'color' not in skeleton_mean_kw:
+            skeleton_mean_kw['color'] = skeleton_color
+        if 'lw' not in skeleton_mean_kw:
+            skeleton_mean_kw['lw'] = skeleton_lw
+        if 'ls' not in skeleton_mean_kw:
+            skeleton_mean_kw['ls'] = '-'
+        if 'span' not in skeleton_mean_kw:
+            skeleton_mean_kw['span'] = 4
+
+        skeleton_median_kw = skeleton_kw.get('median', {})
+        if 'color' not in skeleton_median_kw:
+            skeleton_median_kw['color'] = skeleton_color
+        if 'lw' not in skeleton_median_kw:
+            skeleton_median_kw['lw'] = skeleton_lw
+        if 'ls' not in skeleton_median_kw:
+            skeleton_median_kw['ls'] = (0, (5, 1))
+        if 'span' not in skeleton_median_kw:
+            skeleton_median_kw['span'] = 2
+
+        errorbar_kw = self.kw.get('errorbar_kw', {})
+        if 'color' not in errorbar_kw:
+            errorbar_kw['color'] = skeleton_color
+        if 'lw' not in errorbar_kw:
+            errorbar_kw['lw'] = skeleton_lw
+        if 'span' not in errorbar_kw:
+            errorbar_kw['span'] = 1
+        errorbar_kw['span'] = errorbar_kw['span'] / 20
+
+        skeleton_mean_kw['span'] = skeleton_mean_kw['span'] / 20
+        skeleton_median_kw['span'] = skeleton_median_kw['span'] / 20
+
+
+        row = self._sv_filter_rows(group_stats, group_keys, group_values)
+        if is_empty(row):
+            return
+
+        values = row.row(0, named=True)
+        orientation = kwargs.get('orientation', 'v')
+
+        if 'mean' in stats and kwargs.get('mean', True) and np.isfinite(values['mean']):
+            y_pos, l, r = (
+                values['mean'], 
+                position - skeleton_mean_kw['span'], 
+                position + skeleton_mean_kw['span']
+            )
+            bullet_args = {
+                'y': y_pos,
+                'xmin': l,
+                'xmax': r,
+                'lw': skeleton_mean_kw['lw'],
+                'color':  skeleton_mean_kw['color'],
+                'ls': skeleton_mean_kw['ls'],
+                'zorder': 20
+            }
+            if orientation == 'v':
+                ax.hlines(
+                    **bullet_args
+                )
             else:
-                err = row['std'].values[0]
-
-            median_width = 0.4  # half-span for skeleton lines
-
-            # Pick the central value for error bars
-            central = cond_mean  # default
-            if error_type == 'ci' and self.ci_statistic == 'median':
-                central = cond_median
-
-            if orient == 'v':
-                lines_fn = ax.hlines
-                errbar_ax = 'y'
+                bullet_args['x'] = bullet_args.pop('y')
+                bullet_args['ymin'] = bullet_args.pop('xmin')
+                bullet_args['ymax'] = bullet_args.pop('xmax')
+                ax.vlines(
+                    **bullet_args
+                )
+            
+        if 'median' in stats and kwargs.get('median', True) and np.isfinite(values['median']):
+            y_pos, l, r = (
+                values['median'], 
+                position - skeleton_median_kw['span'], 
+                position + skeleton_median_kw['span']
+            )
+            bullet_args = {
+                'y': y_pos,
+                'xmin': l,
+                'xmax': r,
+                'lw': skeleton_median_kw['lw'],
+                'color':  skeleton_median_kw['color'],
+                'ls': skeleton_median_kw['ls'],
+                'zorder': 20
+            }
+            if orientation == 'v':
+                ax.hlines(
+                    **bullet_args
+                )
             else:
-                lines_fn = ax.vlines
-                errbar_ax = 'x'
-
-            # Mean line
-            if kwargs.get('cond_mean', True) and np.isfinite(cond_mean):
-                span = kwargs.get('mean_span', median_width / 1.5)
-                lines_fn(
-                    cond_mean, pos - span, pos + span,
-                    colors=kwargs.get('mean_color', 'black'),
-                    linestyles=kwargs.get('mean_ls', '-'),
-                    linewidths=kwargs.get('line_width', 1),
-                    zorder=20
+                bullet_args['x'] = bullet_args.pop('y')
+                bullet_args['ymin'] = bullet_args.pop('xmin')
+                bullet_args['ymax'] = bullet_args.pop('xmax')
+                ax.vlines(
+                    **bullet_args
                 )
 
-            # Median line
-            if kwargs.get('cond_median', False) and np.isfinite(cond_median):
-                span = kwargs.get('median_span', median_width / 1.5)
-                lines_fn(
-                    cond_median, pos - span, pos + span,
-                    colors=kwargs.get('median_color', 'black'),
-                    linestyles=kwargs.get('median_ls', '--'),
-                    linewidths=kwargs.get('line_width', 1),
-                    zorder=20
+        interval_stats = [stat for stat in stats if stat in ('std', 'sem', 'iqr', 'ci')]
+        if not kwargs.get('error', True) or not interval_stats:
+            return
+
+        if len(interval_stats) == 1:
+            offsets = [0.0]
+        else:
+            offsets = np.linspace(-0.12, 0.12, len(interval_stats))
+        cap_span = kwargs.get('errorbar_capsize_span', kwargs.get('total_width', 0.8) / 9)
+
+        for stat, offset in zip(interval_stats, offsets):
+            if stat == 'iqr':
+                lower, upper = values['q25'], values['q75']
+            elif stat == 'ci':
+                lower, upper = values.get('ci_low', np.nan), values.get('ci_high', np.nan)
+            else:
+                center = values['mean']
+                spread = values[stat]
+                lower, upper = center - spread, center + spread
+
+            if not np.isfinite(lower) or not np.isfinite(upper):
+                continue
+            err_pos = position + offset
+            line_args = {
+                'x': err_pos,
+                'ymin': lower,
+                'ymax': upper,
+                'color': errorbar_kw['color'],
+                'lw': errorbar_kw['lw'],
+                'zorder': 20
+            }
+            cap_args = {
+                'y': [lower, upper],
+                'xmin': err_pos - cap_span,
+                'xmax': err_pos + cap_span,
+                'color': errorbar_kw['color'],
+                'lw': errorbar_kw['lw'],
+                'zorder': 20
+            }
+            if orientation == 'v':
+                ax.vlines(
+                    **line_args
                 )
-
-            # Error bars
-            if kwargs.get('error', True) and np.isfinite(err) and np.isfinite(central):
-                upper = central + err
-                lower = central - err
-                cap_span = kwargs.get('errorbar_capsize_span', median_width / 4.5)
-                elw = float(kwargs.get('line_width', 1))
-                ecolor = kwargs.get('errorbar_color', 'black')
-
-                if orient == 'v':
-                    # Caps
-                    ax.hlines([upper, lower], pos - cap_span, pos + cap_span,
-                              colors=ecolor, linewidths=elw, zorder=20)
-                    # Vertical connector
-                    ax.vlines(pos, lower, upper, colors=ecolor, linewidths=elw, zorder=20)
-                else:
-                    ax.vlines([upper, lower], pos - cap_span, pos + cap_span,
-                              colors=ecolor, linewidths=elw, zorder=20)
-                    ax.hlines(pos, lower, upper, colors=ecolor, linewidths=elw, zorder=20)
+                ax.hlines(
+                    **cap_args
+                )
+            else:
+                ax.hlines(
+                    **line_args
+                )
+                ax.vlines(
+                    **cap_args
+                )
 
 
     # ================================================================
@@ -628,7 +772,7 @@ class SuperPlots:
         else:
             m_label = ""
 
-        if kwargs.get('orient', 'v') == 'v':
+        if kwargs.get('orientation', 'v') == 'v':
             height = kwargs.get('fig_height', 9)
             width = kwargs.get('fig_width', 15)
             xlabel = kwargs.get('xlabel', 'Condition')
@@ -692,57 +836,6 @@ class SuperPlots:
             self.data['Condition'] = pd.Categorical(values=self.data['Condition'], categories=self.conditions, ordered=True)
             return self.conditions
         
-
-    def _get_statistics(self, categories: list, *, err_agg_stat: str = 'sd') -> tuple[pd.DataFrame, pd.DataFrame | None]:
-        cond_stats = self.data.groupby('Condition', observed=False)[self.statistic].agg(
-            ['mean', 'median', 'std', 'count']
-        ).reindex(categories).reset_index()
-
-        if err_agg_stat == 'sem':
-            cond_stats['sem'] = cond_stats['std'] / np.sqrt(cond_stats['count'])
-        elif err_agg_stat == 'ci':
-            ci_results = []
-            for cond in categories:
-                group = self.data[self.data['Condition'] == cond][self.statistic].dropna().values
-                if len(group) >= 2:
-                    ci = self.stats.ci(
-                        group,
-                        bootstrap_method=self.bootstrap_method,
-                        n_resamples=self.n_resamples,
-                        confidence_level=self.confidence_level,
-                        ci_statistic=self.ci_statistic
-                    )
-                    ci_results.append(ci)
-                else:
-                    ci_results.append((np.nan, np.nan))
-            cond_stats['ci_low'] = [c[0] for c in ci_results]
-            cond_stats['ci_high'] = [c[1] for c in ci_results]
-            cond_stats['ci'] = (cond_stats['ci_high'] - cond_stats['ci_low']) / 2
-
-        if not self.monochrome and 'Replicate' in self.data.columns:
-            rep_stats = (
-                self.data.groupby(['Condition', 'Replicate'], observed=False)[self.statistic]
-                .agg(['mean', 'median']).reset_index()
-            )
-        else:
-            rep_stats = None
-
-        return (cond_stats, rep_stats)
-
-
-    def _make_palette(self, use_stock_palette: bool = True, palette: str = 'tab10') -> dict:
-
-        painter = Painter(noticequeue=self.noticequeue)
-
-        if self.monochrome:
-            color = self.monochrome_color
-            return {cond: color for cond in self.conditions}
-
-        if use_stock_palette: 
-            return painter.StockQualPalette(self.data, tag='Replicate', palette=palette)
-        else:
-            return painter.BuildQualPalette(self.data, tag='Replicate')
-
 
     def _sina(self, ax: plt.Axes, palette: dict, categories: list, **kwargs):
 
@@ -1092,15 +1185,14 @@ class SuperPlots:
         err_lbl = self._error_label(**kwargs)
         palette_norm = {str(k): v for k, v in palette.items()}
 
-        if not self.monochrome and 'Replicate' in self.data.columns:
-            for r in self.data['Replicate'].astype(str).unique().tolist():
-                c = palette_norm.get(r, 'grey')
-                handles.append(mlines.Line2D([], [], linestyle='None',
-                                            marker='o', markersize=8,
-                                            markerfacecolor=c,
-                                            markeredgecolor='black',
-                                            label=(str(r))))
-                labels.append(str(r))
+        # for r in self.data['Replicate'].astype(str).unique().tolist():
+        #     c = palette_norm.get(r, 'grey')
+        #     handles.append(mlines.Line2D([], [], linestyle='None',
+        #                                 marker='o', markersize=8,
+        #                                 markerfacecolor=c,
+        #                                 markeredgecolor='black',
+        #                                 label=(str(r))))
+        #     labels.append(str(r))
 
         match (kwargs.get('cond_mean', True), kwargs.get('cond_median', True), kwargs.get('error', True)):
 
@@ -1230,3 +1322,6 @@ class SuperPlots:
                         error_label = f"{a.capitalize()} CI{self.confidence_level}%"
 
             return error_label
+
+
+superviolins = SuperPlots().superviolins

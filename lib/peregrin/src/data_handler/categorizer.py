@@ -3,9 +3,7 @@ from __future__ import annotations
 import polars as pl
 from typing import Any
 
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
-
+from .._pckg_log import log, CategorizerError
 
 
 class Categorizer:
@@ -13,8 +11,7 @@ class Categorizer:
     DEFAULT_CATEGORIES = ['set', 'subset', 'group', 'subgroup', 'subsubgroup']
 
 
-    def __init__(self): ...
-
+    def __self__(): pass
 
     def categorize(
         self,
@@ -62,7 +59,7 @@ class Categorizer:
         """ Check for errors in the provided categories and values. """
         for cat, vals in self.keep_which.items():
             if cat not in self.data.columns:
-                raise CategorizerError(f"Column '{cat}' not found in DataFrame.")
+                log(f"Column '{cat}' not found in DataFrame.", class_=CategorizerError)
 
             present = set(self.data[cat].unique().to_list())
             if not isinstance(vals, list):
@@ -70,7 +67,7 @@ class Categorizer:
                 self.keep_which[cat] = vals
             for val in vals:
                 if val not in present:
-                    raise CategorizerError(f"Value '{val}' not found in column '{cat}'.")
+                    log(f"Value '{val}' not found in column '{cat}'.", class_=CategorizerError)
 
 
     def _filter(self) -> None:
@@ -79,7 +76,7 @@ class Categorizer:
             try:
                 self.data = self.data.filter(pl.col(cat).is_in(vals))
             except Exception as e:
-                raise CategorizerError(f"Error filtering data category: '{cat}' -> {e}")
+                log(f"Error filtering data category: '{cat}' -> {e}", class_=CategorizerError)
 
 
     def _build_agg_exprs(self) -> list[pl.Expr]:
@@ -97,14 +94,12 @@ class Categorizer:
             multiple = isinstance(funcs, (list, tuple))
             for func in (funcs if multiple else [funcs]):
                 if not isinstance(func, str):
-                    raise CategorizerError(
-                        f"Unsupported aggregation for column '{col}': {func!r}. Use a string name or pl.Expr."
-                    )
+                    log(f"Unsupported aggregation for column '{col}': {func!r}. Use a string name or pl.Expr.", class_=CategorizerError)
                 name = {'nunique': 'n_unique', 'size': 'len'}.get(func, func)
                 try:
                     expr = getattr(pl.col(col), name)()
                 except AttributeError:
-                    raise CategorizerError(f"Unknown aggregation '{func}' for column '{col}'.")
+                    log(f"Unknown aggregation '{func}' for column '{col}'.", class_=CategorizerError)
                 exprs.append(expr.alias(f"{col}_{func}" if multiple else col))
         return exprs
 
@@ -122,7 +117,7 @@ class Categorizer:
         except CategorizerError:
             raise
         except Exception as e:
-            raise CategorizerError(f"Error aggregating data: {e}")
+            log(f"Error aggregating data: {e}", class_=CategorizerError)
 
 
 

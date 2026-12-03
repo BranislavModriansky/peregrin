@@ -122,7 +122,9 @@ class DataObject(Calc):
         if self.spots_df is None:
             return f"<DataObject: empty, (inferative_error={self.inferative_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
         else:
-            return f"<DataObject: height={self.spots_df.height}, width={self.spots_df.width}, bytes={self.spots_df.estimated_size()}, (inferative_error={self.inferative_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
+            from .data_compute.data_frames import calc
+            categories = [cat for cat in self.spots_df.columns if cat in calc.DEFAULT_CATEGORIES]
+            return f"<DataObject: bytes={self.spots_df.estimated_size()}, height={self.spots_df.height}, width={self.spots_df.width}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferative_error={self.inferative_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
 
 
     def _resolve_spots(self, df: Optional[pl.DataFrame]) -> pl.DataFrame:
@@ -291,9 +293,21 @@ class DataObject(Calc):
         self.timelags_df = self.timelags(source, subset=subset, grouping_level=grouping_level, **kwargs)
         return self.timelags_df
 
-    # -----------------------------------------------------------------------
-    # Plotting wrappers (lazy imports avoid circular deps)
-    # -----------------------------------------------------------------------
+
+    def time_series(
+            self,
+            metric: str = 'speed',
+            stat: str = 'mean',
+            categories: Optional[dict[str, list]] = None,
+            band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
+            timepoints_data: pl.DataFrame = None,
+            **kw,
+        ):
+            from .graphs.visualize.time_series import plot_ts
+            data = timepoints_data if timepoints_data is not None else self.spots_df
+            return plot_ts(data, metric, stat, categories, band, **kw)
+
+
     def plot_tracks(self, **kwargs):
         """Reconstruct and plot trajectories from the stored Spots_df."""
         from .graphs.visualize.tracks import reconstruct
@@ -314,10 +328,31 @@ class DataObject(Calc):
         data = timelags_data if timelags_data is not None else self.spots_df
         return msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
 
+
     def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
         """Plot the turning-angle heatmap from the stored Spots_df."""
         from .graphs.visualize.mean_squared_displacement import turn_angles
         return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
 
+
+    def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kwargs):
+        """Plot the angular distribution from the stored Spots_df."""
+        from .graphs.visualize.angular_distribution import polar_distribution
+
+        data = track_data if track_data is not None else self.spots_df
+        return polar_distribution(data, **kwargs)
+
+    def superviolins(
+        self,
+        metric: str,
+        stats: list[str] | str = ['median', 'iqr'],
+        substats: list[str] | str = 'median',
+        categories: Optional[dict[str, list]] = None,
+        track_data: pl.DataFrame = None,
+        **kw
+    ):
+        from .graphs.visualize.categories import superviolins
+        data = track_data if track_data is not None else self.spots_df
+        return superviolins(data, metric, stats, substats, categories, **kw)
 
 create_object = DataObject()

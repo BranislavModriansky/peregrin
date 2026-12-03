@@ -2,24 +2,19 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-import warnings
-
 import numpy as np
 import polars as pl
-import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.artist import Artist
 from matplotlib.collections import LineCollection
 from matplotlib.ticker import MultipleLocator, FormatStrFormatter
-from matplotlib.animation import FuncAnimation, HTMLWriter
+from matplotlib.animation import FuncAnimation
 from matplotlib.colors import to_rgba, to_rgba_array
-
-# from ..._pckg_exceptions._pckg_errors import *
-# from ..._pckg_exceptions._pckg_warnings import *
 
 from ..painter import paint
 from ..params import GraphParams as GP
 from ...utils import get_aliases, ensure_polars, is_empty
+from ..._pckg_log import log
 from .._tooltip_toolkit import GraphFormatter
 from .._tooltip_toolkit.color_formats import (
     uniform, 
@@ -125,7 +120,7 @@ class ReconstructTracks:
 
         Parameters
         ----------
-        df : pl.DataFrame
+        data : pl.DataFrame
             Output DataFrame of the `calc.spots` function.
         align_start : bool, default False
             Whether to align tracks at their start.
@@ -147,7 +142,7 @@ class ReconstructTracks:
         GraphFormatter
             A GraphFormatter object containing the generated graph.
         """
-        data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
+        data = ensure_polars(data).clone()
         self.align_start = align_start
         self.kw = get_aliases(kw, self.ALIASES)
         self.show_heads = self.kw.get('show_heads', True)
@@ -235,7 +230,7 @@ class ReconstructTracks:
         only a path-list slice and the head offsets change.
         """
         if self._x.size == 0:
-            raise RuntimeError("Call reconstruct() with non-empty data before animate().")
+            log("No data available for animation.", class_='EmptyDataError')
 
         starts, last = self._track_starts, self._track_lengths - 1
         max_len = int(self._track_lengths.max())
@@ -429,24 +424,22 @@ class ReconstructTracks:
 
 
     def _smooth(self, window: int) -> pl.DataFrame:
-        if not isinstance(window, int) or window <= 1:
-            try:
-                window = int(window)
-                if window <= 1:
-                    warnings.warn(
-                        f"<smoothing_window> must be greater than 1. <smoothing_window={window}> has no effect.", category=UserWarning)
-                warnings.warn(
-                    f"Converted <smoothing_window> from ({type(window)}: {window}) to ({type(window)}: {window}). "
-                    "<smoothing_window> must be a positive integer.", category=UserWarning)
-            except Exception:
-                warnings.warn(
-                    f"Invalid <smoothing_window> type: {type(window)}. <smoothing_window> must be a positive integer. "
-                    "No smoothing applied.", category=UserWarning)
-
+        if not isinstance(window, int):
+            _window = int(round(window))
+            log(f'<smoothing_window> must be a positive integer.',
+                f'Converted <smoothing_window> from ({type(window)}: {window}) to ({type(_window)}: {_window}).',
+                class_='ValueWarning')
+            window = _window
+        if window <= 1:
+            log(f'<smoothing_window={window}> will have no effect. In order to apply smoothing, use a value greater than 1.',
+                class_='ValueWarning')
+            return
+        
         starts_idxs, local_idxs, local_trail_idxs, global_trail_idxs = self._smooth_indexing(window)
 
         self._x = self._corrected_rolling_mean(self._x, starts_idxs, local_idxs, local_trail_idxs, global_trail_idxs)
         self._y = self._corrected_rolling_mean(self._y, starts_idxs, local_idxs, local_trail_idxs, global_trail_idxs)
+
 
     def _smooth_indexing(self, window: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -587,7 +580,7 @@ class ReconstructTracks:
             self._colors = np.broadcast_to(to_rgba(c), (data.height, 4))
             self._color_specs = uniform(c)
         else:
-            raise PlottingError(f"Unexpected return value from paint: {c}")
+            log(f"Unexpected return value from paint: {c}", class_='ValueError')
 
 
     def _new_axes(self, dpi=None):
@@ -688,7 +681,8 @@ class ReconstructTracks:
             annotate = [annotate]
         unknown = [ann for ann in annotate if ann not in calc.DEFAULT_CATEGORIES]
         if unknown:
-            warnings.warn(f"<annotate={unknown}> was not found. For annotation, only select any of [{', '.join(calc.DEFAULT_CATEGORIES)}].")
+            log(f"<annotate={unknown}> was not found. For annotation, only select any of [{', '.join(calc.DEFAULT_CATEGORIES)}].",
+                class_='ValueWarning')
         # DEFAULT_CATEGORIES order, first column on the bottom line (nearest to the head)
         cols = [ann for ann in calc.DEFAULT_CATEGORIES if ann in annotate and ann in data.columns][::-1]
         if not cols:

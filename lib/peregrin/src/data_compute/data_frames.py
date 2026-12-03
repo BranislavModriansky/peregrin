@@ -14,12 +14,11 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import pdist, cdist
 from typing import Any, Callable, Literal, Optional, Dict, List
 
-from ..utils import is_empty, clock
+from .._pckg_log import log
+from ..utils import is_empty, get_aliases
 from ..utils import ensure_polars
 
 from warnings import warn
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
 
 
 
@@ -138,13 +137,13 @@ class MetricRegistry:
 
         unknown_metrics = [m for m in subset if m not in self._builders]
         if unknown_metrics:
-            raise ValueError(self._unknown_metrics_message(unknown_metrics))
+            log(self._unknown_metrics_message(unknown_metrics), fmt="error")
 
         requested = set(subset)
         return [m for m in self._order if m in requested]
 
     def _unknown_metrics_message(self, unknown_metrics: List[str]) -> str:
-        lines = [f"Unknown metrics: {unknown_metrics}. Available metrics: {self.metrics()}."]
+        lines = [f"Unknown metric(s): {unknown_metrics}. Available metrics: {self.metrics()}."]
         for unknown in unknown_metrics:
             base = next(
                 (m for m in sorted(self._order, key=len, reverse=True) if unknown.startswith(m)),
@@ -299,7 +298,7 @@ class Calc:
             'time_point', 'frame', 'tracks_contributing',
             'cum_track_length', 'cum_track_displacement',
             'cum_directionality', 'cum_speed_mean',
-            'distance', 'cum_mean_straight_line_speed',
+            'instantaneous_speed_mean', 'cum_mean_straight_line_speed',
             'cum_forward_progression_linearity',
             'cum_sum_directional_change', 'cum_mean_directional_change',
         ],
@@ -325,6 +324,19 @@ class Calc:
         "mm": 1e3,
         "cm": 1e4,
         "m": 1e6,
+    }
+
+    ALIASES = {
+        'inferative_error': (
+            'sem', 'infer_err', 'inferative_err', 'infer_error', 'standard_error', 
+            'standard_err', 'mean_error', 'standard_error_mean', 'standard_mean_error'
+        ),
+        'ci_confidence':       ('confidence', 'ci_level', 'ci_lvl', 'confidence_level'),
+        'bootstrap_ci':        ('ci', 'confidence_intervals'),
+        'bootstrap_resamples': ('ci_resamples', 'bootstraps', 'resamples'),
+        'bootstrap_ci_method': ('ci_method', 'confidence_interval_method', 'bootstrap_method'),
+        'ci_statistic':        ('ci_stat', 'bootstrap_statistic'),
+
     }
 
     def __init__(
@@ -457,11 +469,10 @@ class Calc:
               .item()
         )
         if impossible_duplicates and impossible_duplicates > 1:
-            raise TimePointError(
-                "Multiple frames assigned to the same track_uid × time_point "
-                "combination. Duplicate time_point values within a track. "
-                f"Max frames per time point: {impossible_duplicates}."
-            )
+            log("Multiple frames assigned to the same track_uid × time_point",
+                "combination. Duplicate time_point values within a track.",
+                f"Max frames per time point: {impossible_duplicates}.",
+                lvl='error', class_='TimePointError')
 
         # Step deltas, distance and direction
         df = df.with_columns(
@@ -561,11 +572,12 @@ class Calc:
         stash = [c for c in cat_cols if c != 'track_uid']
         stash = df.select(['track_uid'] + stash).unique(subset=['track_uid'], keep='first')
 
-        subset = self._build_subset(
-            subset, 
-            {'directionality': ['track_displacement', 'track_length'], 'straightness': ['greatest_distance', 'track_length']},
-            {'speed': lambda item: 'speed' if item.startswith('speed') else item}    
-        )
+        if subset is not None:
+            subset = self._build_subset(
+                subset, 
+                {'directionality': ['track_displacement', 'track_length'], 'straightness': ['greatest_distance', 'track_length']},
+                {'speed': lambda item: 'speed' if item.startswith('speed') else item}    
+            )
         requested = self._tracks_registry.resolve(subset)
 
         context = {
@@ -616,7 +628,7 @@ class Calc:
             List of metric names to compute. If None, all available metrics
             are computed. Valid names are the base metrics (`'cum_track_length'`,
             `'cum_track_displacement'`, `'cum_directionality'`,
-            `'cum_speed_mean'`, `'distance'`,
+            `'cum_speed_mean'`, `'instantaneous_speed_mean'`,
             `'cum_mean_straight_line_speed'`, `'cum_forward_progression_linearity'`,
             `'cum_sum_directional_change'`, `'cum_mean_directional_change'`,
             `'tracks_contributing'`, `'instantaneous_direction'`, `'cum_direction'`).
@@ -640,7 +652,7 @@ class Calc:
             - `cum_track_displacement`: Cumulative track displacement up to the current time point.
             - `cum_directionality`: Cumulative straightness ratio up to the current time point.
             - `cum_speed_mean`: Cumulative mean speed up to the current time point.
-            - `distance`: Instantaneous speed at the current time point.
+            - `instantaneous_speed_mean`: Instantaneous speed at the current time point.
             - `cum_mean_straight_line_speed`: Cumulative mean straight line speed up to the current time point.
             - `cum_forward_progression_linearity`: Cumulative forward progression linearity up to the current time point.
             - `cum_sum_directional_change`: Cumulative sum of directional changes up to the current time point.
@@ -655,6 +667,8 @@ class Calc:
         if df['time_point'].n_unique() < 2:
             warn("Not enough time points available for time interval statistics computations. Returning an empty schema DataFrame.")
             return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMEPOINTS']})
+
+        kwargs = get_aliases(kwargs, self.ALIASES)
 
         stat_settings = self._stats_configuration(
             inferative_error    = kwargs.get('inferative_error', None),
@@ -672,9 +686,9 @@ class Calc:
 
         if isinstance(grouping_level, list):
             for g in grouping_level:
-                grouping_set.append(self._get_grouping_level(df.columns, g, exclude='track_uid', include=['time_point', 'frame']))
+                grouping_set.append(self.get_grouping_level(df.columns, g, exclude='track_uid', include=['time_point', 'frame']))
         else:
-            grouping_cols = self._get_grouping_level(df.columns, grouping_level, exclude='track_uid', include=['time_point', 'frame'])
+            grouping_cols = self.get_grouping_level(df.columns, grouping_level, exclude='track_uid', include=['time_point', 'frame'])
             grouping_set = [grouping_cols]
 
         requested = self._timepoints_registry.resolve(subset)
@@ -769,6 +783,8 @@ class Calc:
             warn("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.")
             return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMELAGS']})
 
+        kwargs = get_aliases(kwargs, self.ALIASES)
+
         stat_settings = self._stats_configuration(
             inferative_error    = kwargs.get('inferative_error', None),
             bootstrap_ci        = kwargs.get('bootstrap_ci', None),
@@ -782,9 +798,9 @@ class Calc:
 
         if isinstance(grouping_level, list):
             for g in grouping_level:
-                grouping_set.append(self._get_grouping_level(df.columns, g, exclude='track_uid'))
+                grouping_set.append(self.get_grouping_level(df.columns, g, exclude='track_uid'))
         else:
-            grouping_cols = self._get_grouping_level(df.columns, grouping_level, exclude='track_uid')
+            grouping_cols = self.get_grouping_level(df.columns, grouping_level, exclude='track_uid')
             grouping_set = [grouping_cols]
 
         df = self.assign_track_uid(df)
@@ -1112,6 +1128,9 @@ class Calc:
                 pl.col('cum_direction_var')
             ).alias('cum_direction_var'),
         )
+        df = df.with_columns(
+            (pl.col('distance') / timeinterval).alias('instantaneous_speed')
+        )
 
         return df.drop(['_cumcount', '_valid_count', '_cum_sin', '_cum_cos', '_n_angles'])
 
@@ -1242,8 +1261,6 @@ class Calc:
                 elif any(param in subset for param in substitute):
                     subset -= set(substitute)
                     subset |= {parent}
-
-        print(subset)
         return subset
 
 
@@ -1315,11 +1332,12 @@ class Calc:
             'cum_straightness':                  'cum_straightness',
             'cum_directionality':                'cum_directionality',
             'cum_speed_mean':                    'cum_speed_mean',
-            'distance':               'distance',
+            'distance':                          'distance',
             'cum_mean_straight_line_speed':      'cum_mean_straight_line_speed',
             'cum_forward_progression_linearity': 'cum_forward_progression_linearity',
             'cum_sum_directional_change':        'cum_sum_directional_change',
             'cum_mean_directional_change':       'cum_mean_directional_change',
+            'instantaneous_speed':               'instantaneous_speed',
         }
         for metric, src in metrics.items():
             reg.add(metric, self._distribution_metric(src, metric))
@@ -1434,12 +1452,7 @@ class Calc:
             return float(timeintervals[0])
 
         timeinterval = float(np.median(timeintervals))
-        # warnings.warn(
-        #     message=(f"Time points are not uniformly spaced -> this will most probably lead to "
-        #                 f"incorrect data computation.\nObserved time steps:\n{timeintervals}\nUsing: {timeinterval}"),
-        #     category=TimePointWarning,
-        #     stacklevel=3,
-        # )
+        
         return timeinterval
     
 
@@ -1468,7 +1481,7 @@ class Calc:
         return df.join(keys, on=grouping_cols, how='left')
 
 
-    def _get_grouping_level(
+    def get_grouping_level(
         self,
         df_cols: list[str],
         grouping_level: Literal['highest', 'lowest'] | str | int | list = 'highest',
@@ -1587,7 +1600,6 @@ class Calc:
     # Aggregation functions
     # -----------------------------------------------------------------------
 
-
     def pl_expr_sem(self, col: str) -> pl.Expr:
         """ Polars expression for the standard error of the mean. """
         c = pl.col(col).drop_nans().drop_nulls()
@@ -1609,16 +1621,51 @@ class Calc:
         """ Wrap angles in radians to the range [-π, π]. """
         return (a + np.pi) % (2 * np.pi) - np.pi
 
-    def ci(self, a, **kwargs) -> tuple[float, float]:
+    def sem(self, a, **kw) -> float:
+        """ Standard error of the mean. """
+        a = np.asarray(a, dtype=float)
+        a = a[np.isfinite(a)]
+        if a.size < 2:
+            warn("Not enough finite data points to compute SEM.")
+            return np.nan
+        return np.std(a, ddof=1) / np.sqrt(a.size)
+
+    def ci(self, a, **kw) -> tuple[float, float] | object:
         """
         Confidence interval via bootstrap. 
+
+        Parameters
+        ----------
+        a : array-like
+            Input data for which the confidence interval is computed.
+        
+            *Additional keyword arguments:*
+
+        seed : int, default 42
+            Random seed for reproducibility.
+
+        ci_confidence : float, default self.ci_confidence
+            Confidence level for the interval (e.g., 0.95 for 95% confidence).
+
+        ci_statistic : callable, default self.ci_statistic
+            Statistic function to compute the confidence interval (e.g., np.mean).
+
+        bootstrap_resamples : int, default self.bootstrap_resamples
+            Number of bootstrap resamples.
+
+        bootstrap_ci_method : str, default self.bootstrap_ci_method
+            Method for bootstrap confidence interval ('bca', 'percentile', 'basic').
+
+        full_result : bool, default False
+            Whether to return the full result object from the bootstrap computation, including additional details beyond the confidence interval.
         
         Returns
         -------
-        tuple[float, float]
+        tuple[float, float] | object
             A tuple containing the lower and upper `<low, high>` bounds of the confidence interval.
         """
-        seed = kwargs.get('seed', 42)  # Fixed seed for reproducibility
+        kw = get_aliases(kw, self.ALIASES)
+        seed = kw.get('seed', 42)  # Fixed seed for reproducibility
 
         a = np.asarray(a, dtype=float)
         a = a[np.isfinite(a)]
@@ -1627,13 +1674,13 @@ class Calc:
             warn("Not enough finite data points to compute confidence interval.")
             return (np.nan, np.nan)
 
-        cl = kwargs.get('ci_confidence', self.ci_confidence)
+        cl = kw.get('ci_confidence', self.ci_confidence)
         if cl > 1:
             cl = cl / 100.0
 
-        ci_statistic = kwargs.get('ci_statistic', self.ci_statistic)
-        bootstrap_resamples = kwargs.get('bootstrap_resamples', self.bootstrap_resamples)
-        ci_method = kwargs.get('bootstrap_ci_method', self.bootstrap_ci_method)
+        ci_statistic = kw.get('ci_statistic', self.ci_statistic)
+        bootstrap_resamples = kw.get('bootstrap_resamples', self.bootstrap_resamples)
+        ci_method = kw.get('bootstrap_ci_method', self.bootstrap_ci_method)
 
         if ci_statistic is np.mean and ci_method.lower() in ('bca', 'percentile', 'basic'):
             self._ci_method_used = ci_method
@@ -1670,16 +1717,18 @@ class Calc:
                 self._ci_method_used = 'percentile'
 
             except Exception as e:
-                warnings.warn(message=f"Bootstrap confidence interval computation failed for both '{ci_method}' and fallback 'percentile' methods: {e}. Returning (np.nan, np.nan). Traceback:\n{traceback.format_exc()}",
-                              category=FailedWarning, stacklevel=2)
+                log(f"Bootstrap confidence interval computation failed for both '{ci_method}' and fallback 'percentile' methods: {e}.",
+                    f"Traceback:\n{traceback.format_exc()}",
+                    lvl='error', class_='FailedWarning')
                 return (np.nan, np.nan)
 
         if self._ci_method_used != ci_method:
-            warnings.warn(message=f"Requested method ('{ci_method}') cannot be used; falling back to '{self._ci_method_used}'.",
-                          category=FailedWarning, 
-                          stacklevel=2)
+            log(f"Requested method ('{ci_method}') cannot be used; falling back to '{self._ci_method_used}'.",
+                lvl='warning', class_='FailedWarning')
             pass
 
+        if kw.get('full_result', False):
+            return result
         return (float(result.confidence_interval.low), float(result.confidence_interval.high))
 
 
@@ -1757,10 +1806,8 @@ class Calc:
         a_hat = m3 / (6.0 * m2 ** 1.5) if m2 > 0 else np.nan
 
         if not (np.isfinite(z0) and np.isfinite(a_hat)):
-            warnings.warn(
-                message="BCa confidence interval cannot be computed: the bootstrap distribution is degenerate. Returning (np.nan, np.nan).",
-                category=FailedWarning, stacklevel=3,
-            )
+            log("BCa confidence interval cannot be computed: the bootstrap distribution is degenerate. Returning (np.nan, np.nan).",
+                lvl='warning', class_='FailedWarning')
             return (np.nan, np.nan)
 
         z_lo = stats.norm.ppf(alpha)
@@ -1806,9 +1853,8 @@ class Calc:
         col_lo, col_hi = f'{out}_{label}_low', f'{out}_{label}_high'
         method = stat_settings.bootstrap_ci_method
         if method.lower() not in ('bca', 'percentile', 'basic'):
-            raise InvalidParameterValueError(
-                f"bootstrap_ci_method must be 'BCa', 'percentile' or 'basic' for confidence intervals of the mean; got {method!r}."
-            )
+            log(f"Invalid bootstrap_ci_method: {method!r}. Must be 'BCa', 'percentile' or 'basic'.", 
+                lvl='error', class_='InvalidParameterValueError')
         self._ci_method_used = method
 
         finite = np.isfinite(values)
@@ -1982,6 +2028,7 @@ class Calc:
             'track_length': f'{spatialunits}',
             'track_displacement': f'{spatialunits}',
             'directionality': '',
+            'instantaneous_speed': f'{spatialunits} ⋅ {timeunits}⁻¹',
             'speed_min': f'{spatialunits} ⋅ {timeunits}⁻¹',
             'speed_max': f'{spatialunits} ⋅ {timeunits}⁻¹',
             'speed_mean': f'{spatialunits} ⋅ {timeunits}⁻¹',

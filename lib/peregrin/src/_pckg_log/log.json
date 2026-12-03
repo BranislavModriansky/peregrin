@@ -1,1 +1,30 @@
-[]
+[
+  {
+    "timestamp": "11:21:35",
+    "level": "success",
+    "message": "even make sense",
+    "source": "C:\\Users\\modri\\AppData\\Local\\Temp\\ipykernel_22952\\3545993446.py",
+    "line": 8
+  },
+  {
+    "timestamp": "11:21:35",
+    "level": "info",
+    "message": "like does this",
+    "source": "C:\\Users\\modri\\AppData\\Local\\Temp\\ipykernel_22952\\3545993446.py",
+    "line": 7
+  },
+  {
+    "timestamp": "11:21:35",
+    "level": "debug",
+    "message": "with this design specifically",
+    "source": "C:\\Users\\modri\\AppData\\Local\\Temp\\ipykernel_22952\\3545993446.py",
+    "line": 6
+  },
+  {
+    "timestamp": "11:21:35",
+    "level": "debug",
+    "message": "I dont know what to do",
+    "source": "C:\\Users\\modri\\AppData\\Local\\Temp\\ipykernel_22952\\3545993446.py",
+    "line": 5
+  }
+]

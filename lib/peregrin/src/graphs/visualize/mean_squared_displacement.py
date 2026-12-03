@@ -6,17 +6,15 @@ import numpy as np
 import polars as pl
 from typing import Optional, Literal, Any
 
-from warnings import warn
-
-# from ..._pckg_exceptions._pckg_errors import *
-# from ..._pckg_exceptions._pckg_warnings import *
-
 from .._tooltip_toolkit import GraphFormatter
 from .._tooltip_toolkit.color_formats import matching, qualitative, uniform
-from ...utils import ensure_polars, is_empty, get_aliases, round_sigfigs
 from ..painter import paint
+
+from ..._pckg_log import log as _log
+from ...utils import ensure_polars, is_empty, get_aliases, round_sigfigs
 from ...data_compute.data_frames import calc
 from ...data_handler.categorizer import categorize
+
 
 
 class MSD:
@@ -93,7 +91,7 @@ class MSD:
         self._figure = None
 
         if is_empty(data):
-            raise ValueError("Input data is empty.")
+            _log("Input DataFrame is empty.", class_='EmptyDataError')
         
         if categories:
             data = categorize(data, categories)
@@ -105,12 +103,12 @@ class MSD:
             data = self._compute_msd(data, band)
 
         # If nothing could be computed, return an empty figure.
-        self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (10, 7)))
+        self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
         self._figure.patch.set_gid('pg:figure')
         ax.patch.set_gid('pg:canvas')
 
         if linear_fit and not log:
-            warn("MSD linear model requires a log scale; <log> set to <True>.")
+            _log("MSD linear model requires a log scale; <log> set to <True>.", class_='ValueWarning')
             log = True
 
         if log:
@@ -264,7 +262,9 @@ class MSD:
                 high = gdata[f'MSD_ci{self._ci_confidence}_high'].to_numpy().astype(float)
                 return np.maximum(low, 0.0), high
             case _:
-                raise ValueError(f"<band> parameter '{band}' was not recognized -> ignoring error band. <band> must be one of 'sd', 'sem', 'min-max', 'ci', or None.")
+                _log(f"<band> parameter '{band}' was not recognized -> ignoring error band. <band> must be one of 'sd', 'sem', 'min-max', 'ci', or None.",
+                     class_='ValueWarning')
+                return None, None
     
             
     # Styling
@@ -280,7 +280,7 @@ class MSD:
             case 'last' | 'short':
                 return group_stamp, name
             case _:
-                warn(f"Unrecognized legend_names option '{self.kw.get('legend_names')}', defaulting to 'full'.")
+                _log(f"Unrecognized legend_names option '{self.kw.get('legend_names')}', defaulting to 'full'.", class_='ValueWarning')
                 return group_stamp, group_stamp
 
 
@@ -439,7 +439,7 @@ class MSD:
         slope, intercept, lxv, _ = self._linear_model(x_data, y_data, weights)
 
         if lxv.size < 2:
-            warn(f"Not enough valid short-lag points to fit the anomalous MSD model for group '{label}'.")
+            _log(f"Insufficient number of time lags in the data for group '{label}': {lxv.size}. Need at least 2.", class_='InsufficientDataError')
             return
 
         D = self.diffusion_coefficient(slope, self.spatial_dimensions)

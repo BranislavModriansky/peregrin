@@ -76,5 +76,3 @@ def matching(target: str, values: Optional[Iterable[float]] = None, norm: plt.No
 def category_gid(layer_id: str, index: int) -> str:
     """ gid for the `index`-th category's artist, matched by the JS tooltip. """
     return f'pg:{layer_id}:c{index}'
-
-

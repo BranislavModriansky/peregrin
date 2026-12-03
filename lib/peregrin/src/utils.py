@@ -223,16 +223,7 @@ class Values:
         if x is None:
             return None
 
-        
         x = float(x)
-
-        # except (TypeError, ValueError) as e:
-        #     if noticequeue: noticequeue.Report(Level.Error, f"Cannot convert {type(x)}: {x} to float.", str(e))
-        #     return None
-        
-        # except Exception as e:
-        #     if noticequeue: noticequeue.Report(Level.Error, f"Error converting {type(x)}: {x} to float.", str(e))
-        #     return None
 
         if math.isnan(x) or math.isinf(x):
             return x

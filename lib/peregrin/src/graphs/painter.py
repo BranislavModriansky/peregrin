@@ -12,9 +12,7 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib.colorbar import ColorbarBase
 
-from warnings import warn
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
+from .._pckg_log import log
 
 from .params import GraphParams as GP
 from ..utils import ensure_polars
@@ -102,7 +100,7 @@ class ColorGenerator:
     ) -> np.ndarray:
 
         if not isinstance(n, int) or n < 1:
-            raise ColorGeneratorError("n must be a positive integer.")
+            log("n must be a positive integer.", fmt="error", class_='ColorGeneratorError')
         rng = np.random.default_rng(kw.get("seed", 42))
         rgb = rng.integers(0, 256, size=(n, 3), dtype=np.uint8)
         return self._color_value(rgb, code=code, a=a)
@@ -118,7 +116,7 @@ class ColorGenerator:
     ) -> np.ndarray:
         
         if not isinstance(n, int) or n < 1:
-            raise ColorGeneratorError("n must be a positive integer.")
+            log("n must be a positive integer.", fmt="error", class_='ColorGeneratorError')
         rng = np.random.default_rng(kw.get("seed", 42))
         grey = rng.integers(0, 240, size=(n, 1), dtype=np.uint8)
         rgb = np.repeat(grey, 3, axis=1)
@@ -151,7 +149,8 @@ class ColorGenerator:
             case "rgba":
                 return np.array([f"rgba({r}, {g}, {b}, {alpha})" for r, g, b in rgb], dtype=object)
             case _:
-                raise ValueError("Unsupported color code. Use one of: 'hex', 'rgb', 'rgba'.")
+                log(f"Unsupported color code '{code}'. Use one of: 'hex', 'rgb', 'rgba'.", fmt="error", class_='InvalidParameterValueError')
+                return np.array([], dtype=object)
 
     def is_color_code(self, value, ignore_errors=False):
         if not isinstance(value, str):
@@ -175,9 +174,9 @@ class ColorGenerator:
             if all(_channel_in_range(c) for c in match.groups()):
                 return True
             if not ignore_errors:
-                raise InvalidColorRangeError(
-                    f"'{s}' has the shape of an rgb() color but values are out of range "
-                    f"(expected 0-255 or 0%-100% per channel).")
+                log(f"'{s}' has the shape of an rgb() color but values are out of range.", 
+                    "(expected 0-255 or 0%-100% per channel).",
+                    fmt="error", class_='InvalidColorRangeError')
             return False
 
         match = self.RGBA_PATTERN.match(s)
@@ -186,9 +185,9 @@ class ColorGenerator:
             if all(_channel_in_range(c) for c in channels) and _alpha_in_range(alpha):
                 return True
             if not ignore_errors:
-                raise InvalidColorRangeError(
-                    f"'{s}' has the shape of an rgba() color but values are out of range "
-                    f"(channels 0-255 or 0%-100%, alpha 0-1 or 0%-100%).")
+                log(f"'{s}' has the shape of an rgba() color but values are out of range.", 
+                    "(channels 0-255 or 0%-100%, alpha 0-1 or 0%-100%).",
+                    fmt="error", class_='InvalidColorRangeError')
             return False
         return False
 
@@ -208,8 +207,8 @@ class Cmaps:
             if categories is None:
                 return palette
             if len(palette) < len(categories):
-                warn(f"More categories ({len(categories)}) than colors ({len(palette)}). "
-                      "Randomly generating additional colors.")
+                log(f"More categories ({len(categories)}) than colors ({len(palette)}). Generating additional colors randomly.", 
+                    fmt="warning", class_='PaletteBuilderWarning')
                 palette = (*palette, *random_color(len(categories) - len(palette)))
             return dict(zip(categories, palette))
         else:
@@ -218,10 +217,8 @@ class Cmaps:
             except ValueError:
                 palette = sns.color_palette(palette)
             except Exception as e:
-                warn(
-                    message=f"An error occurred while retrieving palette: <{palette}> -> {str(e)}. "
-                            "Defaulting to 'peregrin_ql' colormap.",
-                    category=PaletteBuilderWarning, stacklevel=2)
+                log(f"An error occurred while retrieving palette: <{palette}> -> {str(e)}. Defaulting to 'peregrin_ql' colormap.", 
+                    fmt="warning", class_='PaletteBuilderWarning')
                 palette = cls.retrieve_palette("peregrin_ql")
 
             if categories is None:
@@ -242,17 +239,13 @@ class Cmaps:
             if isinstance(palette, mcolors.Colormap):
                 return palette
             return mcolors.LinearSegmentedColormap.from_list(f'_{cmap}', palette)
-            # return mcolors.LinearSegmentedColormap.from_list(f'_{cmap}', cls.retrieve_palette(cmap))
 
         try:
             return mpl.colormaps[cmap]
         except Exception as e:
-            print(f"Error retrieving colormap '{cmap}': {str(e)}")
-            warn(
-                message=f"An error occurred while retrieving the colormap for '{cmap}': {str(e)}. "
-                        f"Available colormaps are: {', '.join(Dyes.cmaps)}. "
-                        "Defaulting to 'peregrin_qn' colormap.",
-                category=PainterWarning)
+            log(f"Error retrieving colormap '{cmap}': {str(e)}. Available colormaps are: {', '.join(Dyes.cmaps)}",
+                "Defaulting to 'peregrin_qn' colormap.",
+                fmt="error", class_='PainterError')
             return cls.retrieve_cmap('peregrin_qn')
 
 
@@ -268,25 +261,21 @@ class Cmaps:
                 max = float(np.nanmax(vals)) if vals.size else 1.0
 
             if not (np.isfinite(max) or np.isfinite(min)):
-                warn(
-                    message="Invalid LUT range. Max and min values are not finite. "
-                            "Using default range (0.0, 1.0).",
-                    category=LUTWarning, stacklevel=2)
+                log("Invalid LUT range. Max and min values are not finite. Using default range (0.0, 1.0).", fmt="warning", class_='LUTWarning')
                 if not np.isfinite(min):
                     min = 0.0
                 if not np.isfinite(max):
                     max = 1.0
 
             if max <= min:
-                warn(
-                    message="Invalid LUT range. Max value must be greater than min value. Swapping values.",
-                    category=LUTWarning)
+                log(f"Invalid LUT range. Max value must be greater than min value. Swapping values.", fmt="warning", class_='LUTWarning')
                 min, max = max, min
 
             return plt.Normalize(min, max), vals
 
         except Exception as e:
-            raise LUTError(f"Error while computing LUT for {data.name or 'unknown data'}: {str(e)}")
+            log(f"Error while computing LUT for {data.name or 'unknown data'}: {str(e)}", fmt="error", class_='LUTError')
+            return plt.Normalize(0.0, 1.0), np.array([])
 
     @classmethod
     def showcase_colormaps(cls, *, which: str = "quantitative", **kwargs) -> plt.Figure:
@@ -300,15 +289,13 @@ class Cmaps:
                 case "qualitative":
                     cmaps = Dyes.qualitative_cmaps
                 case _:
-                    raise ValueError(
-                        f"Unknown colormap type '{which}'. Supported types are "
-                        "'quantitative' and 'qualitative'.")
+                    log(f"Unknown colormap type '{which}'. Supported types are 'quantitative' and 'qualitative'.", fmt="error", class_='InvalidParameterValueError')
         else:
             cmaps = kwargs.get('cmaps')
 
         n = len(cmaps)
         if n == 0:
-            raise ValueError("No colormaps provided for showcasing.")
+            log("No colormaps provided for showcasing.", fmt="error", class_='InvalidParameterValueError')
 
         gradient = np.linspace(0, 1, 256)
         gradient = np.vstack((gradient, gradient))
@@ -336,18 +323,18 @@ class Cbar:
 
     # Placement presets for the colorbar within the figure.
     PLACEMENTS = {
-        'h-bottom':      dict( x = 'left',   y =  0.00,     width = 'width',  height =  0.04,     ha = 'right',  va = 'bottom',  x_offset =  0.00,  y_offset = 0.00,  ticks_position = 'bottom' ),
-        'h-leftbottom':  dict( x = 'left',   y = 'bottom',  width =  0.25,    height =  0.08,     ha = 'left',   va = 'bottom',  x_offset = -0.05,  y_offset = 0.00,  ticks_position = 'bottom' ),
-        'h-lefttop':     dict( x = 'left',   y = 'top',     width =  0.25,    height =  0.08,     ha = 'left',   va = 'top',     x_offset = -0.05,  y_offset = 0.00,  ticks_position = 'bottom' ),
-        'h-top':         dict( x = 'left',   y = 'top',     width = 'width',  height =  0.04,     ha = 'right',  va = 'bottom',  x_offset =  0.00,  y_offset = 0.12,  ticks_position = 'bottom' ),
-        'h-righttop':    dict( x = 'right',  y = 'top',     width =  0.25,    height =  0.08,     ha = 'right',  va = 'top',     x_offset =  0.05,  y_offset = 0.00,  ticks_position = 'bottom' ),
-        'h-rightbottom': dict( x = 'right',  y = 'bottom',  width =  0.25,    height =  0.08,     ha = 'right',  va = 'bottom',  x_offset =  0.05,  y_offset = 0.00,  ticks_position = 'bottom' ),
-        'v-right':       dict( x = 'right',  y = 'bottom',  width =  0.03,    height = 'height',  ha = 'right',  va = 'bottom',  x_offset =  0.05,  y_offset = 0.00,  ticks_position = 'right'  ),
-        'v-rightbottom': dict( x = 'right',  y = 'bottom',  width =  0.06,    height =  0.25,     ha = 'right',  va = 'bottom',  x_offset =  0.05,  y_offset = 0.00,  ticks_position = 'right'  ),
-        'v-righttop':    dict( x = 'right',  y = 'top',     width =  0.06,    height =  0.25,     ha = 'right',  va = 'top',     x_offset =  0.05,  y_offset = 0.00,  ticks_position = 'right'  ),
-        'v-left':        dict( x = 'left',   y = 'bottom',  width =  0.03,    height = 'height',  ha = 'left',   va = 'bottom',  x_offset = -0.05,  y_offset = 0.00,  ticks_position = 'left'   ),
-        'v-leftbottom':  dict( x = 'left',   y = 'bottom',  width =  0.06,    height =  0.25,     ha = 'left',   va = 'bottom',  x_offset = -0.05,  y_offset = 0.00,  ticks_position = 'left'   ),
-        'v-lefttop':     dict( x = 'left',   y = 'top',     width =  0.06,    height =  0.25,     ha = 'left',   va = 'top',     x_offset = -0.05,  y_offset = 0.00,  ticks_position = 'left'   )
+        'h-bottom':      {'x': 'left',   'y':  0.00,     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.00,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'top',     'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-top':         {'x': 'left',   'y': 'top',     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.00,  'y_offset': 0.12,  'ticks_position': 'bottom'},
+        'h-righttop':    {'x': 'right',  'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'top',     'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'v-right':       {'x': 'right',  'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-righttop':    {'x': 'right',  'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'top',     'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-left':        {'x': 'left',   'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'},
+        'v-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'},
+        'v-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'top',     'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'}
     }
 
     # Default figure sizes (inches) for the standalone colorbar.
@@ -407,14 +394,14 @@ class Cbar:
                 self.o = 'vertical' if placement.startswith('v-') else 'horizontal'
                 self.p = self.PLACEMENTS[placement]
             except KeyError:
-                raise ValueError(f"<placement> = '{placement}' not found in placements.")
+                log(f"<placement> = '{placement}' not found in placements.", fmt="error", class_='KeyError')
         elif isinstance(placement, dict):
             self.o, self.p = self._assemble_placement()
         else:
-            raise ValueError("Placement must be a string or a dictionary.")
+            log(f"Invalid type for placement: {type(placement)}. Must be a string or a dictionary.", fmt="error", class_='ValueError')
         
         if fig is None:
-            raise ValueError("Figure must be provided when adding colorbar.")
+            log("Figure must be provided when adding colorbar.", fmt="error", class_='ValueError')
 
         ax_pos, n_ticks = self.get_cbar_ax_placement(fig, **kw)
         self._place_cbar(fig, ax_pos, n_ticks, **kw)
@@ -628,7 +615,8 @@ class Painter:
               is_color_code(color)):
             return color
         else:
-            raise InvalidParameterValueError(f"Invalid color parameter: {color}. Must be either a valid color name, hex code, or one of ['random', 'random greys'].")
+            log(f"Invalid color parameter: {color}. Must be either a valid color name, hex code, or one of ['random', 'random greys'].", 
+                fmt="error", class_='InvalidParameterValueError')
  
 
 
@@ -644,19 +632,15 @@ class Painter:
         if isinstance(color_by, tuple) and len(color_by) == 2:
             color_by, datatype = color_by
             if datatype not in ('categorical', 'numeric'):
-                raise ValueError(
-                    f"Invalid datatype parameter '{datatype}' for color_by. "
-                    "Must be one of ['categorical', 'numeric'].")
+                log(f"Invalid datatype parameter '{datatype}' for color_by. Must be one of ['categorical', 'numeric'].", fmt="error", class_='InvalidParameterValueError')
 
         if isinstance(color_by, list):
             datatype = 'categorical'
             if any(col not in data.columns for col in color_by):
-                raise InvalidParameterValueError(
-                    f"<color_by> input columns: [{', '.join(f'{c}' for c in color_by)}] not found.")
+                log(f"Some of the columns specified in <color_by> are not found in the DataFrame.", fmt="error", class_='InvalidParameterValueError')
         else:
             if color_by not in data.columns:
-                raise InvalidParameterValueError(
-                    f"<color_by> column: '{color_by}' not found in DataFrame.")
+                log(f"<color_by> column: '{color_by}' not found in the DataFrame.", fmt="error", class_='InvalidParameterValueError')
 
             dtype = data.schema[color_by]
 
@@ -670,10 +654,10 @@ class Painter:
                 return 'numeric', self._numeric_colors(data, color_by, color, **kw)
             return self._numeric_colors(data, color_by, color, **kw)
         else:
-            raise InvalidParameterValueError(
-                f"Invalid color_by value: '{color_by}'. Must be a column name in "
-                "spot_data with categorical or numeric data or a tuple where the "
-                "data type is specified (column_name, 'categorical'|'numeric').")
+            log(f"Invalid color_by value: '{color_by}'. Must be a column name in",
+                "spot_data with categorical or numeric data or a tuple where the",
+                "data type is specified (column_name, 'categorical'|'numeric').",
+                fmt='error', class_='InvalidParameterValueError')
 
 
     def _color(
@@ -704,7 +688,10 @@ class Painter:
             categories = pl.concat([data[[c for c in color_by]]], how='horizontal')
             categories = list(
                 pl.Series(
-                    [ '.'.join(row) for row in categories.to_numpy() ]
+                    [
+                        None if any(v is None for v in row) else '.'.join(str(v) for v in row)
+                        for row in categories.to_numpy()
+                    ]
                 ).drop_nulls().unique(maintain_order=True)
             )
         else:
@@ -712,11 +699,10 @@ class Painter:
 
         if isinstance(palette, str):
             if palette not in Dyes.cmaps:
-                warn(
-                    f"Colormap '{palette}' was not recognized. Defaulting to the 'peregrin_ql' colormap. "
+                log(f"Colormap '{palette}' was not recognized. Defaulting to the 'peregrin_ql' colormap. "
                     "To paint categorical variables, choose from the selected colormaps, including qualitative: "
                     f"{', '.join(Dyes.qualitative_cmaps)}, or quantitative: {', '.join(Dyes.quantitative_cmaps)}",
-                    category=PainterWarning, stacklevel=1)
+                    fmt="warning", class_='PainterWarning')
                 palette = 'peregrin_ql'
             mapped_colors = retrieve_palette(palette, categories)
         elif isinstance(palette, list):
@@ -724,8 +710,7 @@ class Painter:
         elif isinstance(palette, dict):
             mapped_colors = palette
         else:
-            raise PlottingError(
-                f"Invalid palette type: {type(palette)}. Must be str, list, or dict.")
+            log(f"Invalid palette type: {type(palette)}. Must be str, list, or dict.", fmt="error", class_='PainterError')
 
         # Vectorized value -> color mapping; unmapped/null values fall back to black.
         match kw.get('return_', 'dict'):
@@ -738,8 +723,7 @@ class Painter:
                     default="#000000FF",
                 ).to_numpy()
             case _:
-                raise PlottingError(
-                    f"Invalid <return_> argument: {kw.get('return_', 'dict')}. Must be 'dict' or 'array'.")
+                log(f"Invalid <return_> argument: {kw.get('return_', 'dict')}. Must be 'dict' or 'array'.", fmt="error", class_='PainterError')
 
 
     def _numeric_colors(
@@ -752,11 +736,9 @@ class Painter:
 
         cmap_name = 'peregrin_qn' if color == 'default' else color
         if cmap_name not in Dyes.quantitative_cmaps:
-            warn(
-                f"Colormap '{cmap_name}' is not a recognized quantitative colormap. "
-                "Defaulting to 'peregrin_qn'. Supported colormaps include: "
-                f"{', '.join(Dyes.quantitative_cmaps)}.",
-                category=PainterWarning)
+            log(f"Colormap '{cmap_name}' is not a recognized quantitative colormap. "
+                f"Defaulting to 'peregrin_qn'. Supported colormaps include: {', '.join(Dyes.quantitative_cmaps)}.", 
+                fmt="warning", class_='PainterWarning')
             cmap_name = 'peregrin_qn'
         cmap = retrieve_cmap(cmap_name)
 
@@ -791,7 +773,7 @@ class Painter:
             return out if len(out) > 1 else out['colors']
         
         except Exception as e:
-            raise PlottingError(f"Error applying quantitative colormap: '{cmap}' to data: {e}")
+            log(f"Error applying quantitative colormap: '{cmap}' to data: {e}", fmt="error", class_='PainterError')
 
 
 retrieve_palette = Cmaps.retrieve_palette
