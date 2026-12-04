@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-import polars as pl
-from typing import Dict, List, Optional, Any
+from .._pckg_log import log
 
-from warnings import warn
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
+import polars as pl
+from typing import Dict, List, Optional
 
 
 
 class Input:
-    """Wrapper around a polars DataFrame for carrying a `.metadata` (InputMetadata) attribute."""
+    """ Wrapper around a polars DataFrame for carrying a `.metadata` (InputMetadata) attribute. """
 
-    def __init__(self, df: pl.DataFrame, metadata: "InputMetadata" = None):
+    def __init__(self, df: pl.DataFrame, metadata: 'InputMetadata' = None):
         self._df = df
         self.metadata = metadata
 
@@ -198,30 +196,30 @@ class InputMetadata:
         self.input_metadata_common["columns"] = first_metadata.get("columns")
 
         if self.input_metadata_common.get("timeunits") is None or self.input_metadata_common.get("timeunits") in ('', '_'):
-            warn("No time units found in input files.\n Please specify the time units using <load_data result>.metadata.write(time_unit=\"<unit>\")", InputWarning)
+            log("No time units found in input files. Please specify the time units using <load_data result>.metadata.write(time_unit=<'unit'>)", class_='DataLoaderWarning')
             self.input_metadata_common["timeunits"] = '_'
         if self.input_metadata_common.get("spatialunits") is None or self.input_metadata_common.get("spatialunits") in ('', '_'):
-            warn("No spatial units found in input files.\n Please specify the spatial units using <load_data result>.metadata.write(spatial_unit=\"<unit>\")", InputWarning)
+            log("No spatial units found in input files. Please specify the spatial units using <load_data result>.metadata.write(spatial_unit=<'unit'>)", class_='DataLoaderWarning')
             self.input_metadata_common["spatialunits"] = '_'
         
         if len(all_time_units) > 1:
             self.input_metadata_common["timeunits"] = '_'
-            warn(f"Inconsistent time units across input files -> found {all_time_units}.", InputWarning, stacklevel=2)
+            log(f"Inconsistent time units across input files -> found {all_time_units}.", class_='DataLoaderWarning')
         if len(all_spatial_units) > 1:
             self.input_metadata_common["spatialunits"] = '_'
-            warn(f"Inconsistent spatial units across input files -> found {all_spatial_units}.", InputWarning, stacklevel=2)
+            log(f"Inconsistent spatial units across input files -> found {all_spatial_units}.", class_='DataLoaderWarning')
         if len(all_n_frames) > 1:
             self.input_metadata_common["nframes"] = '_'
-            warn(f"Inconsistent number of frames across input files -> found {all_n_frames}.", InputWarning, stacklevel=2)
+            log(f"Inconsistent number of frames across input files -> found {all_n_frames}.", class_='DataLoaderWarning')
         if len(all_time_intervals) > 1:
-            raise InputError(f"Inconsistent time intervals across input files -> found {all_time_intervals}. Please ensure that all input files have the same time interval.")
+            log(f"Inconsistent time intervals across input files -> found {all_time_intervals}.", class_='DataLoaderWarning')
 
         if len(columns_set) > 1:
             self.input_metadata_common["columns"] = ''
-            warn(f"Inconsistent columns across input files -> found {len(columns_set)} distinct schemas.", InputWarning, stacklevel=2)
+            log(f"Inconsistent columns across input files -> found {len(columns_set)} distinct schemas.", class_='DataLoaderWarning')
 
     def _get_alias(self, unit: str) -> str:
         for alias, aliases in self.UNIT_ALIASES.items():
             if unit in aliases:
                 return alias
-        raise ValueError(f"Unit '{unit}' is not recognized. Please use one of the following units: {list(self.UNIT_ALIASES.keys())}")
+        log(f"Unit '{unit}' is not recognized. Please use one of the following units: {list(self.UNIT_ALIASES.keys())}", class_='DataLoaderError')

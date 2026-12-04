@@ -1,6 +1,5 @@
 import numpy as np
 import polars as pl
-import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
 from typing import Any, Literal, Optional
@@ -8,7 +7,7 @@ from scipy.special import i0
 from scipy.stats import vonmises
 from scipy.special import i0
 
-from .stats import (
+from ._stats import (
     vonmises_pdf_density, 
     vonmises_pdf_bounds,
     get_bins
@@ -30,13 +29,82 @@ from ..._tooltip_toolkit.color_formats import (
     quantitative, 
     matching
 )
-from ....data_handler.categorizer import categorize
-from ....data_compute.data_frames import calc
+from ....data_handlers import filter_categories
+from ....data_computers import calc
 
 
 
+def _get_angles(data: pl.DataFrame, wrap: bool = True, **kw) -> np.ndarray:
+    """
+    Extract and optionally wrap angle values from the DataFrame.
 
-class DirectionalDistributionDensity:
+    Parameters
+    ----------
+    data : pl.DataFrame
+        Input DataFrame.
+    wrap : bool, default True
+        Whether to wrap angles in radians to the range [0, 2π).
+
+        *Additional keyword arguments:*
+
+    column : str, default 'direction_mean'
+        Name of the column containing angle values in the DataFrame.
+
+    Returns
+    -------
+    np.ndarray
+        Array of valid angle values.
+    """
+    column = kw.get('column', 'direction_mean')
+    angles = data[column].to_numpy()
+    angles = angles % (2 * np.pi) if wrap else angles
+
+    valid_angles = np.isfinite(angles)
+    if not np.all(valid_angles):
+        dropped = int((~valid_angles).sum())
+        data = data[valid_angles]
+        angles = angles[valid_angles]
+        log(f"Ignored {dropped} rows with invalid angle values.", class_='DataWarning')
+
+    return angles
+
+
+def _get_weights(data: pl.DataFrame, weights: str) -> np.ndarray:
+    """
+    Extract and validate weight values from the DataFrame.
+
+    Parameters
+    ----------
+    data : pl.DataFrame
+        Input DataFrame.
+    weights : str
+        Name of the column containing weight values in the DataFrame.
+
+    Returns
+    -------
+    np.ndarray
+        Array of valid weight values.
+    """
+    if weights is None:
+        return None
+    
+    if weights not in data.columns:
+        log(f"<weights> column: '{weights}' not found in the DataFrame.", class_="ValueError")
+
+    weights = data[weights].cast(pl.Float64, strict=False).to_numpy()
+
+    if np.any(weights[np.isfinite(weights)] < 0):
+        log(f"<weights> values contain negative entries -> shifting values by {abs(weights.min())}.", class_="DataWarning")
+        weights = weights + abs(weights.min())
+
+    if not np.all(np.isfinite(weights)):
+        log(f"Invalid <weights> parameter: '{weights}'. Contains non-finite values. -> Ignoring weight.", class_="DataError")
+        return None
+
+    return weights
+
+
+class VonmisesPDF:
 
     THETA_LINESPACE = 1440
     KAPPA = 25
@@ -189,7 +257,7 @@ class DirectionalDistributionDensity:
 
         self._mean_dir_dial(ax, angles, density, theta)
         self._annotate_theta_axis(ax)
-        self._annotate_dens_r_axis(ax, density.max())
+        self._annotate_dens_r_axis(ax, bounds[1])
         ax.set_facecolor(self.kw.get('background', 'white'))
         fig.set_facecolor(self.kw.get('facecolor', 'none'))
 
@@ -206,11 +274,11 @@ class DirectionalDistributionDensity:
             return GraphFormatter(self)
         
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
 
-        data = self._check_df(data)
+        data = calc.equate(data, 'tracks', 'direction_mean')
 
-        angles  = self._get_angles(data)
+        angles  = _get_angles(data, **self.kw)
         if angles.size < 2:
             log(f"Input array has less than 2 valid data points: {angles.size}", class_="InsufficientDataError")
             return None
@@ -220,26 +288,6 @@ class DirectionalDistributionDensity:
         kappa = self.kw.get('kappa', self.KAPPA)
 
         return angles, theta, kappa
-
-
-    def _check_df(self, data: pl.DataFrame) -> pl.DataFrame:
-        if 'direction_mean' not in data.columns:
-            return calc.tracks(data, subset=['direction_mean'])
-        return data
-
-
-    def _get_angles(self, data) -> np.ndarray:
-        angles = data['direction_mean'].to_numpy()
-        angles = angles % (2 * np.pi) if self.kw.get('wrap', True) else angles
-
-        valid_angles = np.isfinite(angles)
-        if not np.all(valid_angles):
-            dropped = int((~valid_angles).sum())
-            data = data[valid_angles]
-            angles = angles[valid_angles]
-            log(f"Ignored {dropped} rows with invalid angle values.", class_='DataWarning')
-
-        return angles
 
 
     def _mean_dir_dial(self, ax, angles, density, theta) -> None:
@@ -277,27 +325,16 @@ class DirectionalDistributionDensity:
         elif not self.kw.get('label_theta', True):
             ax.set_xticklabels([])
         
-    def _annotate_dens_r_axis(self, ax, max) -> None:
+    def _annotate_dens_r_axis(self, ax, rmax) -> None:
         r_loc = self.kw.get('r_loc', 75)
 
         if self.kw.get('label_r', True):
             ax.tick_params(axis="y", labelcolor=self.kw.get('text_color', 'black'))
 
-            # if self.normalization in ['locally', 'globally']:
-            if True:  # Placeholder for actual condition, currently always True
-                # Global: r-axis always 0 to 1.0; weaker subsets don't reach the top
-                ax.set_ylim(0, max * 1.1)
-                ax.set_yticks(np.linspace(0, max, 5))
-
-            else:
-                # No normalization: density is divided by global max,
-                # but r-axis zooms to the local subset's peak.
-                # Labels show the actual normalized density values.
-                max = 1
-                ax.set_ylim(0, 1.1)
-                ax.set_yticks(np.linspace(0, 1, 5))
+            ax.set_ylim(0, rmax * 1.1)
+            ax.set_yticks(np.linspace(0, rmax, 5))
             
-            ax.set_yticklabels(['', f'{max * 0.25:.2f}', f'{max * 0.50:.2f}', f'{max * 0.75:.2f}', f'{max:.2f}'])
+            ax.set_yticklabels(['', f'{rmax * 0.25:.2f}', f'{rmax * 0.50:.2f}', f'{rmax * 0.75:.2f}', f'{rmax:.2f}'])
             ax.set_rlabel_position(r_loc)
             ax.yaxis.label.set_color(self.kw.get('label_r_color', 'lightgrey'))
             ax.yaxis.label.set_fontweight("medium")
@@ -306,24 +343,7 @@ class DirectionalDistributionDensity:
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class DirectionalDistributionHist:
+class PolarHist:
 
     def __init__(self):
         self.figure = None
@@ -334,6 +354,7 @@ class DirectionalDistributionHist:
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> 'GraphFormatter':
+        self.figure = None
         data = ensure_polars(data).clone()
         self.kw = kw
 
@@ -341,23 +362,48 @@ class DirectionalDistributionHist:
             return GraphFormatter(self)
         
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
 
-        data = self._check_df(data)
+        weights = self.kw.get('weights', None)
+        discretize = self.kw.get('discretize', None)
+        
+        columns = ['direction_mean']
 
-        angles  = self._get_angles(data)
+        if weights is not None:
+            columns.append(weights)
+        if discretize is not None:
+            columns.append(discretize)
+
+        data = calc.equate(data, 'tracks', columns, **self.kw)
+
+        angles = _get_angles(data, **self.kw)
+        if weights is not None:
+            weights = _get_weights(data, weights)
+
         if angles.size < 2:
             log(f"Input array has less than 2 valid data points: {angles.size}", class_="InsufficientDataError")
-            return None
-        
-        fig, ax = plt.subplots(subplot_kw={"projection": "polar"})
+            return GraphFormatter(self)
 
         bins = self.kw.get('bins', 16)
+        if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
+            raise ValueError("<bins> must be a positive integer.")
+
         gap = self.kw.get('gap', 0.1)
+        try:
+            gap = float(gap)
+        except (TypeError, ValueError):
+            raise ValueError("<gap> must be in the range [0, 1).") from None
+        if not np.isfinite(gap) or not 0 <= gap < 1:
+            raise ValueError("<gap> must be in the range [0, 1).")
 
-        bin_edges, bin_widths, bin_locs, bin_counts = get_bins(angles, bins, gap)
+        fig, ax = plt.subplots(subplot_kw={"projection": "polar"})
 
-        self._polar_hist(ax, bin_counts)
+        self.bin_edges, self.bin_widths, self.bin_locs, self.bin_counts = get_bins(angles, bins, gap)
+        self.angles = angles
+        if weights is not None:
+            self.bin_counts, _ = np.histogram(angles, bins=self.bin_edges, weights=weights)
+
+        self._polar_hist(data, ax, weights)
         self._annotate_theta_axis(ax)
         self._annotate_hist_r_axis(ax)
         ax.set_facecolor(self.kw.get('background', 'white'))
@@ -365,181 +411,109 @@ class DirectionalDistributionHist:
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
 
-        return plt.gcf()
-
-
-    def _check_df(self, data: pl.DataFrame) -> pl.DataFrame:
-
-        weight = self.kw.get('weight', None)
-
-        subset = []
-        if ('direction_mean' not in data.columns):
-            subset.append('direction_mean')
-        if weight is not None and weight not in data.columns:
-            subset.append(weight)
-        if subset:
-            return calc.tracks(data, subset=subset)
-    
-        return data
+        self.figure = fig
+        plt.close(fig)
+        return GraphFormatter(self)
 
 
 
-    def _polar_hist(self, data, ax, bin_counts) -> None:
-
-        bins = self.kw.get('bins', 16)
+    def _polar_hist(
+        self,
+        data: pl.DataFrame,
+        ax,
+        weights: Optional[np.ndarray]
+    ) -> None:
+        bins = self.bin_counts.size
         color = self.kw.get('color', 'default')
-        ntiles = self.kw.get('ntiles', 6)
-        discretize_by = self.kw.get('discretize_by', None)
-        outline = self.kw.get('outline', False)
+        discretize = self.kw.get('discretize')
 
-        if discretize_by is not None:
-            if discretize_by not in data.columns:
-                log(f"<discretize_by> column: {discretize_by} not found in data.", class_='ValueError')
-            discretize_vals = data[discretize_by]
-            
-            if type(discretize_vals) == pl.Categorical:
-                unique_members, member_idxs = np.unique(discretize_vals, return_inverse=True)
-                ntiles = len(unique_members)
+        if discretize is not None:
+            if discretize not in data.columns:
+                raise ValueError(f"<discretize> column '{discretize}' not found in data.")
 
-                colors = paint(data, color, discretize_by)
-                
-                bin_idx = np.digitize(self.angles, self.bin_edges, right=False) - 1
-                bin_idx = np.clip(bin_idx, 0, bins - 1)
+            values = data[discretize]
+            if values.dtype.is_numeric():
+                ntiles = self.kw.get('ntiles', 6)
+                if isinstance(ntiles, bool) or not isinstance(ntiles, (int, np.integer)) or ntiles < 1:
+                    raise ValueError("<ntiles> must be a positive integer.")
 
-                cond_score = [
-                    np.bincount(member_idxs[bin_idx == b], minlength=unique_members.size).astype(float)
-                    for b in range(bins)
-                ]
+                numeric_values = values.cast(pl.Float64, strict=False).to_numpy()
+                finite = np.isfinite(numeric_values)
+                tile_spans = np.zeros(numeric_values.size, dtype=int)
+                if np.any(finite):
+                    quantiles = np.quantile(numeric_values[finite], np.linspace(0.0, 1.0, ntiles + 1))
+                    if not np.allclose(quantiles, quantiles[0]):
+                        tile_spans[finite] = np.digitize(numeric_values[finite], quantiles[1:-1])
 
-                heights = [
-                    [cond_score[b][c]
-                        for c in range(len(unique_members))]
-                    for b in range(bins)
-                ]
-                bottoms = [
-                    [sum(cond_score[b][0:c])
-                        for c in range(len(unique_members))]
-                    for b in range(bins)
-                ]
-
-                handles = [mpl.patches.Patch(color=colors[member], label=member) for member in unique_members]
-                
-                # self._plot_legend(ax, handles)
-
+                cmap = retrieve_cmap(self.kw.get('cmap', 'default'))
+                colors = cmap(np.linspace(0.05, 0.95, ntiles))
+                groups = [tile_spans == tile for tile in range(ntiles)]
             else:
-                colors = paint(data, color, discretize_by)
-
-                bin_idx = np.digitize(self.angles, self.bin_edges, right=False) - 1
-                bin_idx = np.clip(bin_idx, 0, bins - 1)
-
-                qs = np.linspace(0.0, 1.0, ntiles + 1)
-                tile_spans = np.zeros(self.angles.size, dtype=int)
-
-                if discretize_by is None or discretize_by not in self.data.columns:
-                    global_edges = np.linspace(0.0, 1.0, ntiles + 1)
-                    if self.noticequeue is not None:
-                        log(f"Missing/invalid <discretize_by> column: {discretize_by}", class_='ValueError')
-                else:
-                    finite_mask = np.isfinite(discretize_vals)
-
-                    if not np.any(finite_mask):
-                        global_edges = np.linspace(0.0, 1.0, ntiles + 1)
-                        if self.noticequeue is not None:
-                            log(f"<discretize_by> contains only NaN/invalid values after coercion", class_='ValueError')  # TODO: improve this error message 
-                    else:
-                        global_edges = np.quantile(discretize_vals[finite_mask], qs)
-
-                        if np.allclose(global_edges, global_edges[0]):
-                            if self.noticequeue is not None:
-                                Reporter(Level.warning, "All values in the discretization column are identical. All data points will be assigned to the first tile.", noticequeue=self.noticequeue)
-                        else:
-                            tile_spans[finite_mask] = np.digitize(discretize_vals[finite_mask], global_edges[1:-1], right=False)
-
-                        if np.any(~finite_mask) and self.noticequeue is not None:
-                            Reporter(Level.warning, "NaN/invalid discretization values were assigned to the first tile.", noticequeue=self.noticequeue)
-
-                tile_counts = [
-                    np.bincount(tile_spans[bin_idx == b], minlength=ntiles).astype(float)
-                    for b in range(bins)
+                members = values.to_list()
+                unique_members = list(dict.fromkeys(members)) or [None]
+                groups = [
+                    np.asarray([member == category for member in members], dtype=bool)
+                    for category in unique_members
                 ]
+                member_colors = paint(data, color_by=discretize, color=color)
+                colors = [member_colors.get(member, 'black') for member in unique_members]
 
-                heights = [
-                    [tile_counts[b][n]
-                        for n in range(ntiles)]
-                    for b in range(bins)
-                ]
-                bottoms = [
-                    [sum(tile_counts[b][0:n])
-                        for n in range(ntiles)]
-                    for b in range(bins)
-                ]
-
-                # self._plot_cbar(fig, ax, colors, global_edges)
+            counts = np.asarray([
+                np.histogram(
+                    self.angles[group],
+                    bins=self.bin_edges,
+                    weights=None if weights is None else weights[group]
+                )[0]
+                for group in groups
+            ], dtype=float)
+            bottoms = np.vstack([
+                np.sum(counts[:tile], axis=0)
+                for tile in range(len(groups))
+            ])
 
         elif determine_color_type(color) != 'single':
-            cmap = retrieve_cmap(self.kw.get('cmap', 'default'))
-            colors = cmap(np.linspace(0.05, 0.95, ntiles))
-            
-            level_height = max(bin_counts) / ntiles
-            heights = [
-                [min((lvl + 1) * level_height, float(bin_counts[b])) - lvl * level_height 
-                    for lvl in range(ntiles)] 
-                for b in range(bins)
-            ]
-            bottoms = [
-                [lvl * level_height 
-                    for lvl in range(ntiles)] 
-                for _ in range(bins)
-            ]
+            ntiles = self.kw.get('ntiles', 6)
+            if isinstance(ntiles, bool) or not isinstance(ntiles, (int, np.integer)) or ntiles < 1:
+                raise ValueError("<ntiles> must be a positive integer.")
 
-            bin_idx = None
-            
+            cmap = retrieve_cmap(self.kw.get('cmap', color if color != 'default' else 'default'))
+            colors = cmap(np.linspace(0.05, 0.95, ntiles))
+            layer_height = float(np.max(self.bin_counts)) / ntiles if self.bin_counts.size else 0.0
+            counts = np.asarray([
+                np.clip(self.bin_counts - tile * layer_height, 0.0, layer_height)
+                for tile in range(ntiles)
+            ])
+            bottoms = np.asarray([
+                np.full(bins, tile * layer_height)
+                for tile in range(ntiles)
+            ])
 
         else:
-            # Computations are light, so performance should be acceptable
-            # even with this amount of for cycles and clarity can be prioritized
-
-            ntiles = 1
             colors = [color]
-            heights = [[float(bin_counts[b])] for b in range(bins)]
-            bottoms = [[0.0] for _ in range(bins)]
+            counts = self.bin_counts[np.newaxis, :].astype(float)
+            bottoms = np.zeros_like(counts)
 
-            bin_idx = None
-
-        for b in range(bins):
-
-            try:
-                if not bin_idx:
-                    pass
-            except Exception:
-                if not np.any(bin_idx == b):
-                    continue
-
-            for tile in range(ntiles):
-
-                if heights[b][tile] <= 0:
-                    continue
-
-                self._plot_tiles(
-                    ax,
-                    data = self.bin_locs[b],
-                    height = heights[b][tile],
-                    widths = self.bin_widths[b],
-                    color = colors[tile],
-                    bottom = bottoms[b][tile],
-                    zorder = 10
-                )
+        for tile, (height, bottom) in enumerate(zip(counts, bottoms)):
+            self._plot_tiles(
+                ax,
+                data=self.bin_locs,
+                height=height,
+                widths=self.bin_widths,
+                color=colors[tile],
+                bottom=bottom,
+                zorder=10
+            )
     
 
     def _plot_tiles(self, ax, data: np.ndarray, height: np.ndarray, widths: np.ndarray, 
                     bottom: float = 0.0, color: Any = None, **kwargs) -> None:
         
-        alignment = self.kwargs.get('alignment', 'edge')
-        outline = self.kwargs.get('outline', False)
-        outline_color = self.kwargs.get('outline_color', 'blend in')
+        alignment = self.kw.get('alignment', 'edge')
+        outline = self.kw.get('outline', False)
+        outline_color = self.kw.get('outline_color', 'blend in')
         if outline_color == 'blend in':
-            outline_color = self.kwargs.get('background', 'white')
-        outline_width = self.kwargs.get('outline_width', 0)
+            outline_color = self.kw.get('background', 'white')
+        outline_width = self.kw.get('outline_width', 0)
 
         ax.bar(
             data,
@@ -650,7 +624,7 @@ class DirectionalDistributionHist:
             ax.set_xticklabels([])
         
     def _annotate_hist_r_axis(self, ax) -> None:
-        r_loc = self.kwargs.get('r_loc', 75)
+        r_loc = self.kw.get('r_loc', 75)
 
         peak = float(np.nanmax(self.bin_counts)) if np.size(self.bin_counts) else 0.0
         if not np.isfinite(peak) or peak <= 0:
@@ -663,7 +637,7 @@ class DirectionalDistributionHist:
         ax.set_yticks(np.linspace(0, peak, 6))
         ax.set_yticklabels([])
 
-        if self.kwargs.get('label_r', True):
+        if self.kw.get('label_r', True):
             max_val = int(np.ceil(peak))
             step = max(1, int(np.ceil(max_val / 5)))
             for r in range(step, max_val + 1, step):
@@ -675,13 +649,13 @@ class DirectionalDistributionHist:
                     va="center",
                     fontsize=10,
                     zorder=100,
-                    color=self.kwargs.get('label_r_color', 'black'),
+                    color=self.kw.get('label_r_color', 'black'),
                     fontweight="medium",
                 )
 
 
 
-plot_directional_distribution_colormesh = DirectionalDistributionDensity().plot_colormesh
-plot_directional_distribution_line = DirectionalDistributionDensity().plot_line
-
-plot_directional_distribution_hist = DirectionalDistributionHist().plot_hist
+plot_directional_distribution_colormesh = VonmisesPDF().plot_colormesh
+plot_directional_distribution_line = VonmisesPDF().plot_line
+    
+plot_directional_distribution_rosechart = PolarHist().rosechart

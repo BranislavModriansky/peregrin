@@ -12,8 +12,8 @@ from ..painter import paint
 
 from ..._pckg_log import log as _log
 from ...utils import ensure_polars, is_empty, get_aliases, round_sigfigs
-from ...data_compute.data_frames import calc
-from ...data_handler.categorizer import categorize
+from ...data_computers import calc
+from ...data_handlers import filter_categories
 
 
 
@@ -94,7 +94,7 @@ class MSD:
             _log("Input DataFrame is empty.", class_='EmptyDataError')
         
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
 
         self._result = {}
 

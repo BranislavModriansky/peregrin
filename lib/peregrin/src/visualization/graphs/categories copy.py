@@ -14,9 +14,9 @@ from .._tooltip_toolkit.color_formats import matching, qualitative, uniform
 from ..painter import paint
 
 from ..._pckg_log import log
-from ...data_handler.categorizer import categorize
+from ...data_handlers import categorize
 from ...utils import is_empty, ensure_polars, get_aliases
-from ...data_compute.data_frames import calc
+from ...data_computers import calc
 
 
 

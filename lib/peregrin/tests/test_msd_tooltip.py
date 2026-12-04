@@ -3,8 +3,8 @@ import polars as pl
 
 matplotlib.use('Agg')
 
-from src.data_compute.data_frames import Calc
-from src.graphs.visualize.mean_squared_displacement import msd
+from src.data_computers import Calc
+from src.visualization.graphs.mean_squared_displacement import msd
 
 
 def test_msd_html_exposes_category_colors_and_editable_labels(monkeypatch):

@@ -1,5 +1,5 @@
-from ..src.data_handler.directory_reader import make_tree
-from ..src.data_handler.data_loader import load_data
+from ..src.data_handlers.directory_reader import make_tree
+from ..src.data_handlers.data_loader import load_data
 
 
 b_cells_data = r"https://github.com/BranislavModriansky/peregrin/tree/main/cell-tracking-data/01"

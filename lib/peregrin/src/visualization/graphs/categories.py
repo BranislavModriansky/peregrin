@@ -15,9 +15,9 @@ from .._tooltip_toolkit.color_formats import matching, qualitative, uniform
 from ..painter import paint
 
 from ..._pckg_log import log
-from ...data_handler.categorizer import categorize
+from ...data_handlers import filter_categories
 from ...utils import is_empty, ensure_polars, get_aliases
-from ...data_compute.data_frames import calc
+from ...data_computers import calc
 
 
 
@@ -52,7 +52,7 @@ class SuperPlots:
         self.figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (5, 5)))
 
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
 
         if metric not in data.columns:
             if 'distance' not in data.columns:

@@ -8,7 +8,7 @@ from scipy import stats
 from typing import Any, Callable, Literal, Optional, Dict, List
 
 from .utils import is_empty
-from .data_compute.data_frames import Calc
+from .data_computers.data_frames import Calc
 
 # from ._pckg_exceptions._pckg_errors import *
 # from ._pckg_exceptions._pckg_warnings import *
@@ -26,7 +26,7 @@ import matplotlib as mpl
 class DataObject(Calc):
     """ An intuitive interface built over :class:`Calc`. """
 
-    inferative_error: Optional[bool] = False
+    inferential_error: Optional[bool] = False
     bootstrap_ci: Optional[bool] = False
     bootstrap_ci_method: Optional[str] = "BCa"
     ci_confidence: Optional[float] = 0.95
@@ -50,7 +50,7 @@ class DataObject(Calc):
         df : pl.DataFrame
             Input DataFrame acquired with :func:`load_data`.
 
-        inferative_error : bool, optional, default False
+        inferential_error : bool, optional, default False
             If True, enables inferative error (sem) computation for group statistics in
             :meth:`compute_timepoints` and :meth:`compute_timelags` result DataFrames.
 
@@ -93,13 +93,12 @@ class DataObject(Calc):
         """
 
         super().__init__(
-            inferative_error=kwargs.get("inferative_error", self.inferative_error),
+            inferential_error=kwargs.get("inferential_error", self.inferential_error),
             bootstrap_ci=kwargs.get("bootstrap_ci", self.bootstrap_ci),
             ci_confidence=kwargs.get("ci_confidence", self.ci_confidence),
             ci_statistic=kwargs.get("ci_statistic", self.ci_statistic),
             bootstrap_ci_method=kwargs.get("bootstrap_ci_method", self.bootstrap_ci_method),
-            bootstrap_resamples=kwargs.get("bootstrap_resamples", self.bootstrap_resamples),
-            # **kwargs,
+            bootstrap_resamples=kwargs.get("bootstrap_resamples", self.bootstrap_resamples)
         )
 
         self.spots_df: Optional[pl.DataFrame] = None
@@ -120,11 +119,11 @@ class DataObject(Calc):
     # Representation of the DataObject instance
     def __repr__(self) -> str:
         if self.spots_df is None:
-            return f"<DataObject: empty, (inferative_error={self.inferative_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
+            return f"<DataObject: empty, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
         else:
-            from .data_compute.data_frames import calc
+            from .data_computers import calc
             categories = [cat for cat in self.spots_df.columns if cat in calc.DEFAULT_CATEGORIES]
-            return f"<DataObject: bytes={self.spots_df.estimated_size()}, height={self.spots_df.height}, width={self.spots_df.width}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferative_error={self.inferative_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
+            return f"<DataObject: bytes={self.spots_df.estimated_size()}, height={self.spots_df.height}, width={self.spots_df.width}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
 
 
     def _resolve_spots(self, df: Optional[pl.DataFrame]) -> pl.DataFrame:
@@ -222,12 +221,12 @@ class DataObject(Calc):
             metric expands into its descriptive statistics (``_min``, ``_max``,
             ``_mean``, ``_median``, ``_sd``); error statistics (``_sem``,
             ``_ciXX_low`` / ``_ciXX_high``) are enabled with the
-            ``inferative_error`` / ``bootstrap_ci`` keyword arguments.
+            ``inferential_error`` / ``bootstrap_ci`` keyword arguments.
         grouping_level : Literal['highest', 'lowest'] | str | int | list, default='highest'
             Level(s) at which to group the data for computing time point statistics.
         **kwargs
             Additional keyword arguments passed to the computation. Accepts the
-            per-call statistics options ``inferative_error``, ``bootstrap_ci``,
+            per-call statistics options ``inferential_error``, ``bootstrap_ci``,
             ``ci_confidence``, ``bootstrap_resamples``, ``bootstrap_ci_method``
             and ``ci_statistic``, which override the instance defaults for this
             call only.
@@ -267,12 +266,12 @@ class DataObject(Calc):
             If None, all available metrics are computed. ``'MSD'`` expands into
             ``MSD``, ``MSD_min``, ``MSD_max``, ``MSD_sd``; error statistics
             (``MSD_sem``, ``MSD_ciXX_low`` / ``MSD_ciXX_high``) are enabled with
-            the ``inferative_error`` / ``bootstrap_ci`` keyword arguments.
+            the ``inferential_error`` / ``bootstrap_ci`` keyword arguments.
         grouping_level : Literal['highest', 'lowest'] | str | int | list | None, optional
             Level at which to group the data.
         **kwargs
             Additional keyword arguments passed to the computation. Accepts the
-            per-call statistics options ``inferative_error``, ``bootstrap_ci``,
+            per-call statistics options ``inferential_error``, ``bootstrap_ci``,
             ``ci_confidence``, ``bootstrap_resamples``, ``bootstrap_ci_method``
             and ``ci_statistic``, which override the instance defaults for this
             call only.
@@ -303,14 +302,14 @@ class DataObject(Calc):
             timepoints_data: pl.DataFrame = None,
             **kw,
         ):
-            from .graphs.visualize.time_series import plot_ts
+            from .visualization.graphs.time_series import plot_ts
             data = timepoints_data if timepoints_data is not None else self.spots_df
             return plot_ts(data, metric, stat, categories, band, **kw)
 
 
     def plot_tracks(self, **kwargs):
         """Reconstruct and plot trajectories from the stored Spots_df."""
-        from .graphs.visualize.tracks import reconstruct
+        from .visualization.graphs.tracks import reconstruct
         return reconstruct(self.spots_df, **kwargs)
 
     def msd(
@@ -323,7 +322,7 @@ class DataObject(Calc):
         timelags_data: pl.DataFrame = None,
         **kwargs
     ):
-        from .graphs.visualize.mean_squared_displacement import msd
+        from .visualization.graphs.mean_squared_displacement import msd
 
         data = timelags_data if timelags_data is not None else self.spots_df
         return msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
@@ -331,23 +330,30 @@ class DataObject(Calc):
 
     def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
         """Plot the turning-angle heatmap from the stored Spots_df."""
-        from .graphs.visualize.mean_squared_displacement import turn_angles
+        from .visualization.graphs.mean_squared_displacement import turn_angles
         return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
 
 
-    def plot_vonmises_pdf_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
-        """Plot the von Mises PDF from the stored Spots_df."""
-        from .graphs.visualize.polar_distribution.polar_distribution import vonmises_pdf
+    def plot_directionality_distribution_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
+        """Plot von Mises PDF from the stored Spots_df."""
+        from .visualization.graphs.directional_distribution import plot_directional_distribution_colormesh
 
         data = track_data if track_data is not None else self.spots_df
-        return vonmises_pdf.plot_colormesh(data, **kwargs)
+        return plot_directional_distribution_colormesh(data, **kwargs)
 
-    def plot_vonmises_pdf_area(self, track_data: pl.DataFrame = None, **kwargs):
+    def plot_directionality_distribution_line(self, track_data: pl.DataFrame = None, **kwargs):
         """Plot the von Mises PDF as an area plot from the stored Spots_df."""
-        from .graphs.visualize.polar_distribution.polar_distribution import vonmises_pdf
+        from .visualization.graphs.directional_distribution import plot_directional_distribution_line
 
         data = track_data if track_data is not None else self.spots_df
-        return vonmises_pdf.plot_area(data, **kwargs)
+        return plot_directional_distribution_line(data, **kwargs)
+
+    def plot_directionality_distribution_hist(self, track_data: pl.DataFrame = None, **kwargs):
+        """Plot the directional distribution histogram from the stored Spots_df."""
+        from .visualization.graphs.directional_distribution import plot_directional_distribution_rosechart
+
+        data = track_data if track_data is not None else self.spots_df
+        return plot_directional_distribution_rosechart(data, **kwargs)
     
 
     # def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kwargs):
@@ -366,7 +372,7 @@ class DataObject(Calc):
         track_data: pl.DataFrame = None,
         **kw
     ):
-        from .graphs.visualize.categories import superviolins
+        from .visualization.graphs.categories import superviolins
         data = track_data if track_data is not None else self.spots_df
         return superviolins(data, metric, stats, substats, categories, **kw)
 

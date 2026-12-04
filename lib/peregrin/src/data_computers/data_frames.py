@@ -1,12 +1,11 @@
 from __future__ import annotations
 import os
-import time
 
 import dataclasses
 import traceback
-import warnings
 import numpy as np
 import polars as pl
+from polars.exceptions import ComputeError
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from scipy import stats
@@ -18,24 +17,60 @@ from .._pckg_log import log
 from ..utils import is_empty, get_aliases
 from ..utils import ensure_polars
 
-from warnings import warn
+
+_empty_data_message = "Input DataFrame is empty. No computations performed."
 
 
 
-# Per-call statistics options
-# ---------------------------------------------------------------------------
+def pl_expr_sem(col: str) -> pl.Expr:
+    """ Polars expression for the standard error of the mean. """
+    c = pl.col(col).drop_nans().drop_nulls()
+    return c.std() / c.count().cast(pl.Float64).sqrt()
+
+def pl_expr_circ_mean(col: str) -> pl.Expr:
+    """ Polars expression for the circular mean (radians). """
+    c = pl.col(col).filter(pl.col(col).is_finite())
+    return pl.arctan2(c.sin().mean(), c.cos().mean())
+
+def pl_expr_circ_var(col: str) -> pl.Expr:
+    """ Polars expression for the circular variance defined as 1 - R. """
+    c = pl.col(col).filter(pl.col(col).is_finite())
+    sin_ = c.sin().mean()
+    cos_ = c.cos().mean()
+    return 1.0 - (sin_.pow(2) + cos_.pow(2)).sqrt()
+
+def wrap_pi(a: np.ndarray) -> np.ndarray:
+    """ Wrap angles in radians to the range [-π, π]. """
+    return (a + np.pi) % (2 * np.pi) - np.pi
+
+def sem(a, **kw) -> float:
+    """ Standard error of the mean. """
+    a = np.asarray(a, dtype=float)
+    a = a[np.isfinite(a)]
+    if a.size < 2:
+        log("Not enough finite data points to compute SEM.", class_='DataError')  # TODO: Improve this exception
+        return np.nan
+    return np.std(a, ddof=1) / np.sqrt(a.size)
+
+
 
 @dataclass(frozen=True)
 class StatSettings:
-    """
-    Resolved error/uncertainty settings for a single computation call.
+    """ 
+    Statistical settings first set by :class:`Calc` during initialization
+    and later fetched as defaults during :class:`Calc` computations.
 
-    Built by :meth:`Calc._stats_configuration`. Keyword arguments passed directly to
-    :meth:`Calc.tracks`, :meth:`Calc.timepoints` or :meth:`Calc.timelags`
-    take precedence over the instance-level defaults set on :class:`Calc`.
+    This dataclass encapsulates and stores statistical configuration for
+    computations including inferential error (sem) and bootstrap confidence intervals.
+
+    Note
+    ----
+        Keyword arguments passed directly to :class:`Calc` methods (e.g. :meth:`Calc.timelags`) 
+        take priority over the :class:`StatSettings` instance-level defaults set during :class:`Calc` 
+        initialization - always resolved by :meth:`Calc._stats_configuration` on call.
     """
 
-    inferative_error: bool
+    inferential_error: bool
     bootstrap_ci: bool
     ci_confidence: float
     bootstrap_resamples: int
@@ -43,38 +78,20 @@ class StatSettings:
     ci_statistic: Callable[[np.ndarray], float]
 
     def ci_label(self, hide_ci_statistic: bool = False) -> str:
-        """Confidence level as an integer percentage (0.95 -> 95), as used in
-        output column names such as `MSD_ci95_low`."""
+        """ Convert confidence level to a string percentage value for naming columns. """
         cl = int(round(self.ci_confidence * 100)) if self.ci_confidence <= 1 else int(round(self.ci_confidence))
-
         stat = self.ci_statistic.__name__ if hasattr(self.ci_statistic, '__name__') else str(self.ci_statistic)
-
         return f'{stat}_ci{cl}' if not hide_ci_statistic else f'ci{cl}'
 
 
-# Metric registry
-# ---------------------------------------------------------------------------
-
 class MetricRegistry:
     """
-    Maps user-facing *metric names* -- the values accepted by the `subset`
-    parameter of :meth:`Calc.tracks`, :meth:`Calc.timepoints` and
-    :meth:`Calc.timelags` -- to builders of output columns.
+    Maps metrics to *builders*.
 
-    A builder is a callable `(context: dict) -> dict[str, pl.Expr | Callable]`.
-    One metric may produce several related output columns (e.g. requesting
-    `'MSD'` yields `MSD`, `MSD_min`, `MSD_max`, `MSD_sd`, ...). Dict values
-    are either:
+    A *builder* is a callable `(ctx: dict) -> dict[str, pl.Expr | Callable]`.
 
-      - a `pl.Expr` aggregation expression -- all expressions are collected
-        into ONE `group_by().agg()` call (single pass over the data), or
-      - a post-processing callable `(out_df, context) -> out_df` for statistics
-        that cannot be expressed as a polars aggregation (e.g. bootstrap
-        confidence intervals).
-
-    Error/uncertainty columns (sem, bootstrap CI bounds) are decided at
-    compute time from `context['stat_settings']` (a :class:`StatSettings`), so per-call
-    keyword overrides take effect without rebuilding the registry.
+    One metric may be linked to several related output columns *(e.g. requesting `'speed'` 
+    during track data computation yields `'speed_mean'`, `'speed_sd'`, `'speed_max'`, ...)*. 
     """
 
     def __init__(self) -> None:
@@ -83,14 +100,32 @@ class MetricRegistry:
         self._derived: Dict[str, dict] = {}
 
     def add(self, metric: str, builder: Callable[[dict], Dict[str, Any]]) -> None:
-        """Register a metric that may produce several output columns."""
+        """
+        Register a metric that may produce several output columns.
+
+        Parameters
+        ----------
+        metric : str
+            Name of the metric.
+        builder : Callable[[dict], Dict[str, Any]]
+            Function that computes one or more output columns from the ctx dictionary.
+        """
         if metric not in self._builders:
             self._order.append(metric)
         self._builders[metric] = builder
 
     def add_column(self, metric: str, polars_expression: Callable[[dict], pl.Expr]) -> None:
-        """Register a metric producing a single column named after itself."""
-        self.add(metric, lambda context, m=metric, f=polars_expression: {m: f(context)})
+        """ 
+        Register a metric producing a single column named after itself
+        
+        Parameters
+        ----------
+        metric : str
+            Name of the metric and the column it produces.
+        polars_expression : Callable[[dict], pl.Expr]
+            Function that computes the column from the ctx dictionary.
+        """
+        self.add(metric, lambda ctx, m=metric, f=polars_expression: {m: f(ctx)})
 
     def add_derived(
         self,
@@ -98,52 +133,52 @@ class MetricRegistry:
         dependencies: List[str],
         polars_expression: Callable[[pl.DataFrame], pl.Expr],
     ) -> None:
-        """Register a metric *derived* from other metrics' output columns.
-
-        `dependencies` lists the metrics whose aggregated columns this metric
-        reads, and `polars_expression(out_df) -> pl.Expr` computes its single column from
-        the already-aggregated frame (one row per group). The base aggregates
-        are therefore evaluated once in the single `group_by().agg()` pass and
-        reused by every derived metric, instead of each ratio re-aggregating the
-        same source column (e.g. `pl.col('distance').sum()`) over the per-spot
-        data. Dependencies pulled in only to satisfy a derivation are dropped
-        from the result, so `subset=` still returns exactly what was asked for.
         """
-        self.add(metric, lambda context: {})  # no agg/post output of its own
+        Register a metric *derived* from other metrics' output columns.
+
+        Parameters
+        ----------
+        metric : str
+            Name of the derived metric.
+        dependencies : List[str]
+            Metrics whose aggregated columns are required to compute this derived metric.
+            Dependencies not included in the optional `subset` are dropped from the result.
+        polars_expression : Callable[[pl.DataFrame], pl.Expr]
+            Function that computes the derived column from the already-aggregated frame.
+        """
+        self.add(metric, lambda ctx: {})  # no agg/post output of its own
         self._derived[metric] = {'dependencies': list(dependencies), 'polars_expression': polars_expression}
 
+    @property
     def metrics(self) -> List[str]:
-        """All registered metric names, in registration order."""
+        """ All registered metric names, in registration order. """
         return list(self._order)
 
     def resolve(self, subset: Optional[str | List[str]] = None) -> List[str]:
         """
         Validate `subset` and return the metric names to compute.
 
-        subset=None  -> every registered metric.
-        subset=[...] -> exactly the requested metrics (in registry order).
-
-        Raises
-        ------
-        ValueError
-            If `subset` contains a name that is not a registered metric.
-            Derived statistic names (e.g. 'MSD_sd') are rejected with a hint
-            pointing to the base metric.
+        Parameters
+        ----------
+        subset : Optional[str | List[str]], default=None
+            If `None`, all registered metrics are returned.
+            If `str | list[str]`, only the specified metrics are returned (in the order they were registered).
         """
         if subset is None:
-            return self.metrics()
+            return self.metrics
         if isinstance(subset, str):
             subset = [subset]
 
         unknown_metrics = [m for m in subset if m not in self._builders]
         if unknown_metrics:
-            log(self._unknown_metrics_message(unknown_metrics), fmt="error")
+            log(self._unknown_metrics_message(unknown_metrics), class_="ValueError")
 
         requested = set(subset)
         return [m for m in self._order if m in requested]
 
     def _unknown_metrics_message(self, unknown_metrics: List[str]) -> str:
-        lines = [f"Unknown metric(s): {unknown_metrics}. Available metrics: {self.metrics()}."]
+        """ Construct an informative message for unknown metrics. """
+        lines = [f"Unknown metric(s): {unknown_metrics}. Available metrics: {self.metrics}."]
         for unknown in unknown_metrics:
             base = next(
                 (m for m in sorted(self._order, key=len, reverse=True) if unknown.startswith(m)),
@@ -153,24 +188,28 @@ class MetricRegistry:
                 lines.append(
                     f"'{unknown}' looks like a statistic derived from '{base}' -> request '{base}' instead. "
                     "Descriptive statistics (min/max/mean/median/sd) are always included; "
-                    "add 'sem' with inferative_error=True and bootstrap CI bounds with bootstrap_ci=True."
+                    "add 'sem' with inferential_error=True and bootstrap CI bounds with bootstrap_ci=True."
                 )
         return ' '.join(lines)
         
 
-    def compute(self, requested: List[str], context: dict) -> pl.DataFrame:
-        """ Run the requested metric builders against a shared context.
+    def compute(self, requested: List[str], ctx: dict) -> pl.DataFrame:
+        """
+        Run the requested metric builders against the given ctx.
 
         Parameters
         ----------
         requested : List[str]
-            The list of metrics - column names - to compute.
-        context : dict
-            A shared context dictionary containing the source DataFrame, grouping columns, statistical settings or other.
+            The list of metrics to compute.
+        ctx : dict
+            The ctx dictionary containing the input DataFrame, grouping columns, 
+            statistical settings and optionally other context information.
 
-        `context['data_source']` -> the source pl.DataFrame
-        `context['group_by']`     -> grouping column names (list)
-        `context['stat_settings']`   -> per-call :class:`StatSettings`
+        ```python
+        ctx['data']    # the source pl.DataFrame
+        ctx['group_by']       # grouping column names (list)
+        ctx['stat_settings']  # per-call :class:`StatSettings`
+        ```
         """
         aggregation_funcs: List[pl.Expr] = []
         callable_funcs: List[Callable] = []
@@ -180,7 +219,7 @@ class MetricRegistry:
         compute_order = [m for m in self._order if m in requested]
 
         for metric in compute_order:
-            for column, item in self._builders[metric](context).items():
+            for column, item in self._builders[metric](ctx).items():
                 if isinstance(item, pl.Expr):
                     aggregation_funcs.append(item.alias(column))
                 elif callable(item):
@@ -188,17 +227,17 @@ class MetricRegistry:
 
         # List-aggregation helpers requested by post-processors (e.g. the raw
         # per-group values a bootstrap CI resamples from).
-        for name, e in context.get('extra_exprs', {}).items():
+        for name, e in ctx.get('extra_exprs', {}).items():
             aggregation_funcs.append(e.alias(name))
 
         output = (
-            context['data_source']
-            .group_by(context['group_by'], maintain_order=context.get('maintain_order', True))
+            ctx['data']
+            .group_by(ctx['group_by'], maintain_order=ctx.get('maintain_order', True))
             .agg(aggregation_funcs)
         )
 
         for func in callable_funcs:
-            output = func(output, context)
+            output = func(output, ctx)
 
         # Derived metrics: cheap arithmetic on the already-aggregated (one row
         # per group) frame, reusing the base columns computed above.
@@ -217,18 +256,17 @@ class MetricRegistry:
 
 class Calc:
     """
-    A class with methods for computing tracking data statistics:
-    spots (per-trajectory-point), tracks (per-whole-trajectory), time points (per-time-point),
-    time lags (per-time-lag).
+    A class encapsulating methods for all tracking data metric computations from the loaded data:
+    :meth:`spots` (per-trajectory-point), :meth:`tracks` (per-whole-trajectory), :meth:`timepoints` (per-time-point),
+    :meth:`timelags` (per-time-lag).
 
-    The parameters below set the *instance defaults* for error/uncertainty
-    statistics. Every one of them can also be passed as a keyword argument
-    directly to :meth:`tracks`, :meth:`timepoints` or :meth:`timelags`, in
-    which case the per-call value takes precedence for that call only.
+    The parameters below set the *instance defaults* - statistical settings. See :class:`StatSettings`. Each of 
+    the parameters can be also passed as a keyword argument directly to the called method (e.g. :meth:`timelags`), 
+    in which case the keyword argument value takes priority over the instance default for that call only.
 
     Parameters
     ----------
-    inferative_error: bool, default False
+    inferential_error: bool, default False
         If True, sem will be computed for category statistics in the :meth:`timepoints` and :meth:`timelags` result DataFrames.
 
     bootstrap_ci: bool, default False
@@ -248,16 +286,11 @@ class Calc:
 
     Attributes
     ----------
-    - `significant_figures`: Optional[int] -> The number of significant figures to round the numerical results to.
-    - `decimal_places`: Optional[int] -> The number of decimal places to keep in the numerical results.
-    - `metadata`: Optional[dict] -> Optional metadata associated with the calculation.
-
+    metadata : dict, optional
+        Metadata associated with the calculation. Set during data loading.
     """
 
     metadata: Optional[dict] = None
-
-    significant_figures: Optional[int] = None
-    decimal_places: Optional[int] = None
 
     _ci_method_used: str = 'BCa'
 
@@ -275,7 +308,7 @@ class Calc:
     #: Keyword arguments recognized as per-call statistics options by
     #: :meth:`tracks`, :meth:`timepoints` and :meth:`timelags`.
     STAT_OPTIONS = (
-        'inferative_error', 'bootstrap_ci', 'ci_confidence',
+        'inferential_error', 'bootstrap_ci', 'ci_confidence',
         'bootstrap_resamples', 'bootstrap_ci_method', 'ci_statistic',
     )
 
@@ -337,7 +370,7 @@ class Calc:
     }
 
     ALIASES = {
-        'inferative_error': (
+        'inferential_error': (
             'sem', 'infer_err', 'inferative_err', 'infer_error', 'standard_error', 
             'standard_err', 'mean_error', 'standard_error_mean', 'standard_mean_error'
         ),
@@ -352,7 +385,7 @@ class Calc:
     def __init__(
         self,
         *,
-        inferative_error: bool = False,
+        inferential_error: bool = False,
         bootstrap_ci: bool = False,
         ci_confidence: float = 0.95,
         ci_statistic: Literal['mean', 'median', 'min', 'max'] | Callable[[np.ndarray], float] = 'mean',
@@ -360,7 +393,7 @@ class Calc:
         bootstrap_ci_method: str = 'BCa'
     ) -> None:
 
-        self.inferative_error    = inferative_error
+        self.inferential_error   = inferential_error
         self.bootstrap_ci        = bootstrap_ci
         self.ci_confidence       = ci_confidence
         self.bootstrap_resamples = bootstrap_resamples
@@ -373,13 +406,9 @@ class Calc:
         self._timelags_registry   = self._build_timelags_registry()
 
 
-    # Per-call statistics options
-    # -----------------------------------------------------------------------
-
     @staticmethod
     def _validate_ci_statistic(statistic: Any) -> Callable[[np.ndarray], float]:
-        """Normalize a `ci_statistic` value ('mean', 'median' or a callable) to a callable."""
-
+        """ Ensure that the `ci_statistic` object is a callable function. """
         match statistic:
             case _ if callable(statistic):
                 return statistic
@@ -392,14 +421,14 @@ class Calc:
             case 'max':
                 return np.max
             case _:
-                raise ValueError("ci_statistic must be 'mean', 'median', or a callable function.")
+                log(f"Invalid <ci_statistic> provided: {statistic}. Must be 'mean', 'median', 'min', 'max', or a callable.", class_='ValueError')
 
     def _stats_configuration(self, **overrides) -> StatSettings:
         """
-        Resolve the inferative error (sem) and confidence interval (ci) settings for method calls.
+        Resolve the inferential error (sem) and confidence interval (ci) settings for method calls.
 
         Passed keywords - explicitly provided - override the corresponding 
-        instance defaults (`self.inferative_error`, `self.bootstrap_ci`, ...). 
+        instance defaults (`self.inferential_error`, `self.bootstrap_ci`, ...). 
         
         See :class:`StatSettings`.
         """
@@ -410,7 +439,7 @@ class Calc:
             return value
 
         return StatSettings(
-            inferative_error    = configure('inferative_error'),
+            inferential_error   = configure('inferential_error'),
             bootstrap_ci        = configure('bootstrap_ci'),
             ci_confidence       = configure('ci_confidence'),
             bootstrap_resamples = configure('bootstrap_resamples'),
@@ -420,7 +449,8 @@ class Calc:
 
     def columns(self, which: str, dtype: Optional[Literal['categorical', 'continuous']] = None, df: Optional[pl.DataFrame] = None) -> list[str]:
         """
-        Get columns for a given data frame from (`'spots'`, `'tracks'`, `'timepoints'`, `'timelags'`), optionally filtered by a specific type (`'categorical'` or `'continuous'`).
+        Get columns for a given data frame from (`'spots'`, `'tracks'`, `'timepoints'`, `'timelags'`), 
+        optionally filtered by a specific type (`'categorical'` or `'continuous'`).
 
         Parameters
         ----------
@@ -434,30 +464,25 @@ class Calc:
         list[str]
             List of column names matching the criteria.
         """
-        columns = self.COLUMNS[which.lower()]
+        df_columns = self.COLUMNS[which.lower()]
 
         if dtype == 'continuous':  
-            return columns['continuous']
+            return df_columns['continuous']
         
-        result = self.DEFAULT_CATEGORIES
+        columns = self.DEFAULT_CATEGORIES
 
         if which.lower() in ('timepoints', 'timelags'):
             pop = ['track_id', 'track_uid']
-            if 'grouping_level' in df.columns:
-                pop += [col for col in result if col in df['grouping_level'].unique()]
-            result = [col for col in result if col not in pop]
+            if df is not None and 'grouping_level' in df.columns:
+                pop += [col for col in columns if col in df['grouping_level'].unique()]
+            columns = [col for col in columns if col not in pop]
 
-        result += columns['categorical']
+        columns = columns + df_columns['categorical']
         if dtype is None:
-            result += columns['continuous']
+            return columns + df_columns['continuous']
 
-        return result
+        return columns
         
-
-
-    
-    # DataFrame computation methods
-    # -----------------------------------------------------------------------
 
     def spots(
         self,
@@ -488,7 +513,7 @@ class Calc:
         """
 
         if is_empty(df):
-            warn("Input DataFrame is empty. No computations performed.")
+            log(_empty_data_message, class_='EmptyDataError')
             return pl.DataFrame(schema = {c: pl.Float64 for c in self.columns('spots')})
 
         df = self._guard_df(df)
@@ -537,20 +562,21 @@ class Calc:
 
         if kwargs.get('enriched', False):
             df = self._enrich_spots(df, **kwargs)
-
-        if self.significant_figures:
-            df = self.signify(df)
-        if self.decimal_places:
-            df = self.norm_decimals(df)
-
         
         if (df['track_id'] % 1 == 0).all():
             df = df.with_columns(
                 pl.col('track_id').cast(pl.Int64)
             )
-        df = df.with_columns(
-            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('spots', 'categorical')]
-        )
+
+        try:
+            df = df.with_columns(
+                *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('spots', 'categorical')]
+            )
+        except ComputeError:
+            for col in self.columns('spots', 'categorical'):
+                df = df.with_columns(
+                    pl.col(col).cast(pl.String).cast(pl.Categorical)
+                )
 
         return df
 
@@ -608,7 +634,7 @@ class Calc:
         .
         """
         if is_empty(df):
-            warn("Input DataFrame is empty. No computation performed.")
+            log(_empty_data_message, class_='EmptyDataError')
             return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('tracks')})
         
         df = ensure_polars(df)
@@ -636,13 +662,13 @@ class Calc:
             )
         requested = self._tracks_registry.resolve(subset)
 
-        context = {
-            'data_source': df,
+        ctx = {
+            'data': df,
             'group_by': ['track_uid'],
             'stat_settings': self._stats_configuration(),
             'timeinterval': timeinterval,
         }
-        agg = self._tracks_registry.compute(requested, context)
+        agg = self._tracks_registry.compute(requested, ctx)
 
         # Carry over track_id (first per track)
         original_ids = df.group_by('track_uid', maintain_order=True).agg([pl.col('track_id').first()])
@@ -655,15 +681,16 @@ class Calc:
         
         out = out.select(keep).unique(maintain_order=True)
 
-        if self.significant_figures:
-            out = self.signify(out)
-        if self.decimal_places:
-            out = self.norm_decimals(out)
-
-        
-        df = df.with_columns(
-            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('spots', 'categorical') if type(df[col]) != pl.Categorical]
-        )
+        try:
+            out = out.with_columns(
+                *((pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('tracks', 'categorical') if type(out[col]) != pl.Categorical),)
+            )
+        except ComputeError:
+            for col in self.columns('tracks', 'categorical'):
+                if type(df[col]) != pl.Categorical:
+                    df = df.with_columns(
+                        pl.col(col).cast(pl.String).cast(pl.Categorical)
+                    )
 
         return out
 
@@ -721,7 +748,7 @@ class Calc:
         error and circular statistics are polars expressions.
         """
         if is_empty(df):
-            log("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.", class_='EmptyDataError')
+            log(_empty_data_message, class_='EmptyDataError')
             return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('timepoints')})
         if df['time_point'].n_unique() < 2:
             log("Not enough time points available for time point statistics computations. Returning an empty schema DataFrame.", class_='InsufficientDataError')
@@ -730,7 +757,7 @@ class Calc:
         kwargs = get_aliases(kwargs, self.ALIASES)
 
         stat_settings = self._stats_configuration(
-            inferative_error    = kwargs.get('inferative_error', None),
+            inferential_error   = kwargs.get('inferential_error', None),
             bootstrap_ci        = kwargs.get('bootstrap_ci', None),
             ci_confidence       = kwargs.get('ci_confidence', None),
             bootstrap_resamples = kwargs.get('bootstrap_resamples', None),
@@ -756,12 +783,12 @@ class Calc:
         for group_cols in grouping_set:
             group_lvl = group_cols[0]
 
-            context = {
-                'data_source': df,
+            ctx = {
+                'data': df,
                 'group_by': group_cols,
                 'stat_settings': stat_settings,
             }
-            level_df = self._timepoints_registry.compute(requested, context)
+            level_df = self._timepoints_registry.compute(requested, ctx)
 
             level_df = level_df.with_columns(
                 pl.lit(group_lvl).alias('grouping_level')
@@ -770,7 +797,7 @@ class Calc:
             level_frames.append(level_df)
 
         if not level_frames:
-            warn("No level frames were generated.")
+            log("No level frames were generated.", class_='EmptyDataError')
             return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('timepoints')})
 
         out = pl.concat(level_frames, how='diagonal_relaxed')
@@ -781,16 +808,17 @@ class Calc:
             for c, dt in out.schema.items() if dt in (pl.Float32, pl.Float64)
         ])
 
-        if self.significant_figures:
-            out = self.signify(out)
-        if self.decimal_places:
-            out = self.norm_decimals(out)
-
-        out = out.with_columns(
-            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timepoints', 'categorical') if type(out[col]) != pl.Categorical]
-        )
+        try:
+            out = out.with_columns(
+                *((pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timepoints', 'categorical') if (col in out.columns and type(out[col]) != pl.Categorical)),)
+            )
+        except ComputeError:
+            for col in self.columns('timepoints', 'categorical'):
+                if col in out.columns and type(out[col]) != pl.Categorical:
+                    out[col] = out[col].cast(pl.String).cast(pl.Categorical)
 
         return out
+
 
     def timelags(
         self,
@@ -828,7 +856,7 @@ class Calc:
             - `frame_lag`: The frame interval between observations.
             - `MSD`: Mean squared displacement for the given time lag.
             - `MSD_sd`: Standard deviation of the mean squared displacement for the given time lag.
-            - `MSD_sem`: Standard error of the mean squared displacement for the given time lag (with `inferative_error`).
+            - `MSD_sem`: Standard error of the mean squared displacement for the given time lag (with `inferential_error`).
             - `MSD_ciXX_low`: Lower bound of the confidence interval for the mean squared displacement for the given time lag, where `XX` represents the confidence level (with `bootstrap_ci`).
             - `MSD_ciXX_high`: Upper bound of the confidence interval for the mean squared displacement for the given time lag, where `XX` represents the confidence level (with `bootstrap_ci`).
             - `MSD_min`: Minimum value of the mean squared displacement for the given time lag.
@@ -844,13 +872,13 @@ class Calc:
         timelags_cols = self.columns('timelags')
 
         if is_empty(df):
-            warn("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.")
+            log(_empty_data_message, class_='EmptyDataError')
             return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         kwargs = get_aliases(kwargs, self.ALIASES)
 
         stat_settings = self._stats_configuration(
-            inferative_error    = kwargs.get('inferative_error', None),
+            inferential_error   = kwargs.get('inferential_error', None),
             bootstrap_ci        = kwargs.get('bootstrap_ci', None),
             ci_confidence       = kwargs.get('ci_confidence', None),
             bootstrap_resamples = kwargs.get('bootstrap_resamples', None),
@@ -871,7 +899,7 @@ class Calc:
 
         # Unique time points
         if df['time_point'].n_unique() < 2:
-            warn("Not enough time points available for time interval statistics computations. Returning an empty schema DataFrame.")
+            log("Not enough time points available for time interval statistics computations. No computations performed.", class_='InsufficientDataError')
             return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         timeinterval = self._resolve_timeinterval(df, metadata = kwargs.get('metadata', None))
@@ -936,7 +964,7 @@ class Calc:
             if tv.any():
                 ti = idx[tv]
                 turn_idx.append(ti)
-                turn_dth.append(self.wrap_pi(th1[tv] - th0[tv]))
+                turn_dth.append(wrap_pi(th1[tv] - th0[tv]))
                 turn_lag.append(np.full(ti.size, lag, dtype=np.int64))
 
         if not msd_idx:
@@ -996,15 +1024,15 @@ class Calc:
             cat_keys, gcode_arr = level_keys[level]
 
             lag_group_cols = ['_gcode', 'frame_lag']
-            context = {
-                'data_source': all_msd.with_columns(pl.Series('_gcode', gcode_arr[msd_rows])),
+            ctx = {
+                'data': all_msd.with_columns(pl.Series('_gcode', gcode_arr[msd_rows])),
                 'group_by': lag_group_cols,
                 'stat_settings': level_settings,
                 'turn_src': all_turn.with_columns(pl.Series('_gcode', gcode_arr[turn_rows])),
                 'maintain_order': False,  # result is sorted explicitly below
             }
 
-            lags = self._timelags_registry.compute(requested, context)
+            lags = self._timelags_registry.compute(requested, ctx)
 
             if ci_tables is not None:
                 ci_cols = [c for c in ci_tables[level].columns if c not in lag_group_cols]
@@ -1053,22 +1081,66 @@ class Calc:
             for c, dt in out.schema.items() if dt in (pl.Float32, pl.Float64)
         ])
 
-        if self.significant_figures:
-            out = self.signify(out)
-        if self.decimal_places:
-            out = self.norm_decimals(out)
-
-        out = out.with_columns(
-            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timelags', 'categorical') if (col in out.columns and type(out[col]) != pl.Categorical)]
-        )
+        try:
+            out = out.with_columns(
+                *((pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timelags', 'categorical') if (col in out.columns and type(out[col]) != pl.Categorical)),)
+            )
+        except ComputeError:
+            for col in self.columns('timelags', 'categorical'):
+                if col in out.columns and type(out[col]) != pl.Categorical:
+                    out = out.with_columns(
+                        pl.col(col).cast(pl.String).cast(pl.Categorical)
+                    )
 
         return out
 
 
-    # Spots enrichment (internal, used by `tracks` and `timepoints`)
-    # -----------------------------------------------------------------------
+    def equate(self, df: pl.DataFrame, to: str, columns: Optional[str | list[str]] = None, **kw) -> pl.DataFrame:
+        """
+        Equate the specified columns in the DataFrame to the target type.
 
-    def _enrich_spots(self, df: pl.DataFrame, **kwargs) -> pl.DataFrame:
+        Parameters
+        ----------
+        df : pl.DataFrame
+            pl.DataFrame that is to be equated.
+        to : str
+            Target data frame type to equate to. Options are `'tracks'`, `'timepoints'`, `'timelags'`.
+        columns : str | list[str], optional
+            List of columns to check if present. If None, all columns of the target data frame are checked.
+        **kw
+            Additional keyword arguments passed to the corresponding computer method.
+
+        Returns
+        -------
+        pl.DataFrame
+            DataFrame with the specified columns equated to the target type.
+        """
+        if isinstance(columns, str):
+            columns = [columns]
+
+        match to: 
+            case 'timelags':
+                if columns is None:
+                    columns = self.columns('timelags')
+                if any(col for col in columns if col not in df.columns):
+                    df = self.timelags(df, subset=columns, **kw)
+            case 'timepoints':
+                if columns is None:
+                    columns = self.columns('timepoints')
+                if any(col for col in columns if col not in df.columns):
+                    df = self.timepoints(df, subset=columns, **kw)
+            case 'tracks':
+                if columns is None:
+                    columns = self.columns('tracks')
+                if any(col for col in columns if col not in df.columns):
+                    df = self.tracks(df, subset=columns, **kw)
+            case _:
+                log(f"Unrecognized <to> target values: {to}", class_='ValueError')
+
+        return df
+
+
+    def _enrich_spots(self, df: pl.DataFrame, **kw) -> pl.DataFrame:
         """
         Derive cumulative per-trajectory-point metrics from the base columns of the :meth:`spots` result.
         
@@ -1078,9 +1150,15 @@ class Calc:
         ----------
         df : pl.DataFrame
             Input DataFrame containing trajectory points.
-        **kwargs
-            Additional keyword arguments, including:
-            - `timeinterval`: Time step between consecutive frames.
+
+            *Additional keyword arguments, including:*
+            
+        timeinterval : float
+            Time step between consecutive frames.
+        metadata : dict, optional
+            Metadata dictionary that may contain additional information such as time interval.
+        uid : str, default 'track_uid'
+            Column name for the unique trajectory identifier.
 
         Returns
         -------
@@ -1101,8 +1179,8 @@ class Calc:
         if 'cum_track_length' in df.columns:
             return df
 
-        uid = 'track_uid'
-        timeinterval = kwargs.get('timeinterval', self._resolve_timeinterval(df, metadata = kwargs.get('metadata', None)))
+        uid = kw.get('uid', 'track_uid')
+        timeinterval = kw.get('timeinterval', self._resolve_timeinterval(df, metadata = kw.get('metadata', None)))
 
         df = df.sort([uid, 'time_point'])
         elapsed = (pl.col('time_point') - pl.col('time_point').first().over(uid))
@@ -1203,9 +1281,9 @@ class Calc:
         return df.drop(['_cumcount', '_valid_count', '_cum_sin', '_cum_cos', '_n_angles'])
 
 
-    
+
     # Metrics registry builders
-    # -----------------------------------------------------------------------
+    # --------------------------
 
     def _distribution_metric(self, src: str, out: str) -> Callable[[dict], Dict[str, Any]]:
         """
@@ -1214,12 +1292,12 @@ class Calc:
         Always emits the descriptive statistics (cheap, single-pass polars
         aggregations): `_min`, `_max`, `_mean`, `_median`, `_sd`.
 
-        Depending on the per-call options (`context['stat_settings']`):
-          - `_sem` when `inferative_error` is enabled,
+        Depending on the per-call options (`ctx['stat_settings']`):
+          - `_sem` when `inferential_error` is enabled,
           - bootstrap `_ciXX_low` / `_ciXX_high` when `bootstrap_ci` is enabled.
         """
-        def _build(context: dict) -> Dict[str, Any]:
-            stat_settings: StatSettings = context['stat_settings']
+        def _build(ctx: dict) -> Dict[str, Any]:
+            stat_settings: StatSettings = ctx['stat_settings']
             cols: Dict[str, Any] = {
                 f'{out}_min':    pl.col(src).min(),
                 f'{out}_max':    pl.col(src).max(),
@@ -1227,16 +1305,16 @@ class Calc:
                 f'{out}_median': pl.col(src).median(),
                 f'{out}_sd':     pl.col(src).std(),
             }
-            if stat_settings.inferative_error:
-                cols[f'{out}_sem'] = self.pl_expr_sem(src)
+            if stat_settings.inferential_error:
+                cols[f'{out}_sem'] = pl_expr_sem(src)
             if stat_settings.bootstrap_ci:
-                cols[f'{out}_ci'] = self._bootstrap_ci_post(context, src=src, out=out)
+                cols[f'{out}_ci'] = self._bootstrap_ci_post(ctx, src=src, out=out)
             return cols
         return _build
 
     def _bootstrap_ci_post(
         self,
-        context: dict,
+        ctx: dict,
         *,
         src: str,
         out: str,
@@ -1253,10 +1331,10 @@ class Calc:
         """
         hide_ci_statistic = kwargs.get('hide_ci_statistic', False)
         helper = f'__list_{out}_ci'
-        context.setdefault('extra_exprs', {})[helper] = pl.col(src)
+        ctx.setdefault('extra_exprs', {})[helper] = pl.col(src)
 
-        def _post(out_df: pl.DataFrame, context: dict) -> pl.DataFrame:
-            stat_settings: StatSettings = context['stat_settings']
+        def _post(out_df: pl.DataFrame, ctx: dict) -> pl.DataFrame:
+            stat_settings: StatSettings = ctx['stat_settings']
             ci_statistic = statistic if statistic is not None else stat_settings.ci_statistic
 
             # Flatten the list column once; slice per group by offsets instead of
@@ -1338,25 +1416,25 @@ class Calc:
 
         Representions of all the trajectory metrics are either polars aggregation expressions or post-processing functions.
 
-        `context['timeinterval']` -> the resolved time step
+        `ctx['timeinterval']` -> the resolved time step
         """ 
 
         reg = MetricRegistry()  # get a metric registry instance
 
-        def speed(context: dict) -> Dict[str, Any]:
-            timeinterval = context['timeinterval']
+        def speed(ctx: dict) -> Dict[str, Any]:
+            timeinterval = ctx['timeinterval']
             return {'speed_min':    pl.col('distance').min()    / timeinterval,
                     'speed_max':    pl.col('distance').max()    / timeinterval,
                     'speed_mean':   pl.col('distance').mean()   / timeinterval,
                     'speed_sd':     pl.col('distance').std()    / timeinterval,
                     'speed_median': pl.col('distance').median() / timeinterval}
 
-        reg.add_column('track_length', lambda context: pl.col('distance').sum())
-        reg.add_column('track_displacement', lambda context: pl.col('cum_track_displacement').last())
-        reg.add_column('greatest_distance', lambda context: pl.col('cum_greatest_distance').last())
+        reg.add_column('track_length', lambda ctx: pl.col('distance').sum())
+        reg.add_column('track_displacement', lambda ctx: pl.col('cum_track_displacement').last())
+        reg.add_column('greatest_distance', lambda ctx: pl.col('cum_greatest_distance').last())
 
-        reg.add_column('mean_straight_line_speed', lambda context: pl.col('cum_mean_straight_line_speed').last())
-        reg.add_column('forward_progression_linearity', lambda context: pl.col('cum_forward_progression_linearity').last())
+        reg.add_column('mean_straight_line_speed', lambda ctx: pl.col('cum_mean_straight_line_speed').last())
+        reg.add_column('forward_progression_linearity', lambda ctx: pl.col('cum_forward_progression_linearity').last())
 
         reg.add_derived(
             'directionality', 
@@ -1369,19 +1447,19 @@ class Calc:
             lambda d: pl.col('greatest_distance') / pl.col('track_length')
         )
 
-        reg.add_column('direction_mean', lambda context: pl.col('cum_direction_mean').last())
-        reg.add_column('direction_var',  lambda context: pl.col('cum_direction_var').last())
+        reg.add_column('direction_mean', lambda ctx: pl.col('cum_direction_mean').last())
+        reg.add_column('direction_var',  lambda ctx: pl.col('cum_direction_var').last())
 
-        reg.add_column('mean_directional_change',      lambda context: pl.col('cum_mean_directional_change').last())
-        reg.add_column('mean_directional_change_rate', lambda context: pl.col('cum_mean_directional_change_rate').last())
+        reg.add_column('mean_directional_change',      lambda ctx: pl.col('cum_mean_directional_change').last())
+        reg.add_column('mean_directional_change_rate', lambda ctx: pl.col('cum_mean_directional_change_rate').last())
 
-        reg.add_column('x_location', lambda context: pl.col('x_coordinate').mean())
-        reg.add_column('y_location', lambda context: pl.col('y_coordinate').mean())
+        reg.add_column('x_location', lambda ctx: pl.col('x_coordinate').mean())
+        reg.add_column('y_location', lambda ctx: pl.col('y_coordinate').mean())
 
-        reg.add_column('track_points', lambda context: pl.len())
+        reg.add_column('track_points', lambda ctx: pl.len())
 
-        reg.add_column('track_start_frame', lambda context: pl.col('frame').min())
-        reg.add_column('track_end_frame',   lambda context: pl.col('frame').max())
+        reg.add_column('track_start_frame', lambda ctx: pl.col('frame').min())
+        reg.add_column('track_end_frame',   lambda ctx: pl.col('frame').max())
 
         reg.add('speed', speed)
         
@@ -1410,13 +1488,13 @@ class Calc:
         for metric, src in metrics.items():
             reg.add(metric, self._distribution_metric(src, metric))
 
-        reg.add_column('tracks_contributing', lambda context: pl.col('track_uid').n_unique().cast(pl.Int64))
+        reg.add_column('tracks_contributing', lambda ctx: pl.col('track_uid').n_unique().cast(pl.Int64))
 
-        reg.add_column('instantaneous_direction_mean', lambda context: self.pl_expr_circ_mean('direction'))
-        reg.add_column('instantaneous_direction_var',  lambda context: self.pl_expr_circ_var('direction'))
+        reg.add_column('instantaneous_direction_mean', lambda ctx: pl_expr_circ_mean('direction'))
+        reg.add_column('instantaneous_direction_var',  lambda ctx: pl_expr_circ_var('direction'))
 
-        reg.add_column('cum_direction_mean', lambda context: self.pl_expr_circ_mean('cum_direction_mean'))
-        reg.add_column('cum_direction_var',  lambda context: self.pl_expr_circ_var('cum_direction_mean'))
+        reg.add_column('cum_direction_mean', lambda ctx: pl_expr_circ_mean('cum_direction_mean'))
+        reg.add_column('cum_direction_var',  lambda ctx: pl_expr_circ_var('cum_direction_mean'))
 
         return reg
     
@@ -1425,27 +1503,27 @@ class Calc:
         """Per-time-lag metrics."""
         reg = MetricRegistry()
 
-        def msd(context: dict) -> Dict[str, Any]:
-            stat_settings: StatSettings = context['stat_settings']
+        def msd(ctx: dict) -> Dict[str, Any]:
+            stat_settings: StatSettings = ctx['stat_settings']
             cols: Dict[str, Any] = {
                 'MSD':     pl.col('sq_disp').mean(),
                 'MSD_min': pl.col('sq_disp').min(),
                 'MSD_max': pl.col('sq_disp').max(),
                 'MSD_sd':  pl.col('sq_disp').std(),
             }
-            if stat_settings.inferative_error:
-                cols['MSD_sem'] = self.pl_expr_sem('sq_disp')
+            if stat_settings.inferential_error:
+                cols['MSD_sem'] = pl_expr_sem('sq_disp')
             if stat_settings.bootstrap_ci:
                 # The MSD is a mean, so its CI is always a CI of the mean.
-                cols['MSD_ci'] = self._bootstrap_ci_post(context, src='sq_disp', out='MSD', statistic=np.mean, hide_ci_statistic=True)
+                cols['MSD_ci'] = self._bootstrap_ci_post(ctx, src='sq_disp', out='MSD', statistic=np.mean, hide_ci_statistic=True)
             return cols
         reg.add('MSD', msd)
 
-        reg.add_column('tracks_contributing',         lambda context: pl.col('track_uid').n_unique().cast(pl.Int64))
-        reg.add_column('position_pairs_contributing', lambda context: pl.len().cast(pl.Int64))
+        reg.add_column('tracks_contributing',         lambda ctx: pl.col('track_uid').n_unique().cast(pl.Int64))
+        reg.add_column('position_pairs_contributing', lambda ctx: pl.len().cast(pl.Int64))
 
-        def directional_change(context: dict) -> Dict[str, Any]:
-            """Circular mean/variance of the turning angles (`context['turn_src']`),
+        def directional_change(ctx: dict) -> Dict[str, Any]:
+            """Circular mean/variance of the turning angles (`ctx['turn_src']`),
             joined onto the lag table as a post-processing step."""
             def _post(out_df: pl.DataFrame, _ctx: dict) -> pl.DataFrame:
                 turn_src: pl.DataFrame = _ctx['turn_src']
@@ -1455,8 +1533,8 @@ class Calc:
                     turn_src
                     .group_by(_ctx['group_by'], maintain_order=_ctx.get('maintain_order', True))
                     .agg(
-                        self.pl_expr_circ_mean('dtheta').alias('directional_change_mean'),
-                        self.pl_expr_circ_var('dtheta').alias('directional_change_var'),
+                        pl_expr_circ_mean('dtheta').alias('directional_change_mean'),
+                        pl_expr_circ_var('dtheta').alias('directional_change_var'),
                     )
                 )
                 return out_df.join(stat, on=_ctx['group_by'], how='left')
@@ -1467,18 +1545,16 @@ class Calc:
 
 
 
-    # DataFrame handling
-    # -----------------------------------------------------------------------
-
     @staticmethod
     def _drop_all_null_columns(df: pl.DataFrame) -> pl.DataFrame:
         keep = [c for c in df.columns if df[c].null_count() < df.height]
         return df.select(keep)
     
     def _capture_metadata(self, df) -> pl.DataFrame:
-        """ Carry over an Input wrapper's `.metadata` onto `self.metadata` (instance),
-            `Calc.metadata` and, if applicable, `DataObject.metadata`, then return the DataFrame. """
-
+        """ 
+        Carry over an Input wrapper's `.metadata` onto `self.metadata` (instance), `Calc.metadata` 
+        and, if applicable, `DataObject.metadata`, then return the DataFrame.
+        """
         try:
             meta = df.metadata.get()
             captured = meta.copy() if meta is not None else None
@@ -1500,9 +1576,6 @@ class Calc:
         """ Ensure the DataFrame is a polars DataFrame and capture its metadata. """
         return ensure_polars(self._capture_metadata(df))
 
-
-    # Time resolution, track UID assignment and grouping helpers
-    # -----------------------------------------------------------------------
 
     def _resolve_timeinterval(self, df: pl.DataFrame, *, metadata: Optional[dict] = None) -> float:
         """Resolve the time step from data (or self.timeinterval if set)."""
@@ -1537,7 +1610,7 @@ class Calc:
             grouping_cols = grouping_cols + ['track_id']
 
         if not grouping_cols:
-            warn("No grouping columns found for 'track_uid' assignment. 'track_uid' assignment will probably fail.")
+            log("No grouping columns (such as 'set', 'subset', 'group', etc.) found. 'track_uid' will most likely be assigned incorrectly.", fmt='error')  # TODO: improve this exception
 
         keys = (
             df.select(grouping_cols)
@@ -1596,7 +1669,7 @@ class Calc:
 
         if isinstance(grouping_level, int):
             if grouping_level < 0 or grouping_level >= len(cat_group_cols):
-                raise IndexError(f"Grouping level index {grouping_level} is out of bounds for DataFrame columns: {cat_group_cols}")
+                log(f"Grouping level index {grouping_level} is out of bounds for DataFrame columns: {cat_group_cols}", class_='IndexError')
             cat_group_cols = cat_group_cols[grouping_level:]
         elif grouping_level == 'highest':
             cat_group_cols = [cat_group_cols[-1]]
@@ -1607,7 +1680,7 @@ class Calc:
             idx = cat_group_cols.index(grouping_level)
             cat_group_cols = cat_group_cols[idx:]
         elif not isinstance(grouping_level, list):
-            raise InvalidParameterValueError(f"Invalid grouping_level parameter: {grouping_level}. Must be a list of column names, an integer index, 'highest', 'lowest', or None.")
+            log(f"Invalid <grouping_level> value: {grouping_level}. Must be either a list of column names, an integer index, literal expression such as 'highest' or 'lowest', or None.", class_='ValueError')
 
         if isinstance(include, str):
             include = [include]
@@ -1617,85 +1690,6 @@ class Calc:
 
         return cat_group_cols
 
-
-    # Formatting
-    # -----------------------------------------------------------------------
-
-    def format_digits(self, df: pl.DataFrame, *, sig_figs: int = None, decimals: int = None) -> pl.DataFrame:
-        """ Formats numeric values according to significant figures / decimals. """
-        if sig_figs:
-            df = self.signify(df, sig_figs=sig_figs)
-        if decimals:
-            df = self.norm_decimals(df, decimals=decimals)
-        return df
-
-
-    def signify(self, df: pl.DataFrame, *, sig_figs: int = None) -> pl.DataFrame:
-        """ Round numeric values to a number of significant figures. """
-        if is_empty(df):
-            return df
-        return df
-
-        if sig_figs is None:
-            sig_figs = self.significant_figures
-
-        # valuer = Values()
-        num_cols = [c for c, dt in df.schema.items() if dt.is_numeric()]
-        return df.with_columns([
-            pl.col(c).map_elements(
-                lambda x: valuer.RoundSigFigs(x, sigfigs=sig_figs),
-                return_dtype=pl.Float64,
-            ).alias(c)
-            for c in num_cols
-        ])
-
-
-    def norm_decimals(self, df: pl.DataFrame, decimals: int = None) -> pl.DataFrame:
-        """ Normalize decimal places across numeric columns. """
-
-        if is_empty(df):
-            return df
-
-        if decimals is None:
-            decimals = self.decimal_places
-
-        float_cols = [c for c, dt in df.schema.items() if dt in (pl.Float32, pl.Float64)]
-        return df.with_columns([pl.col(c).round(decimals).alias(c) for c in float_cols])
-
-
-    
-    # Aggregation functions
-    # -----------------------------------------------------------------------
-
-    def pl_expr_sem(self, col: str) -> pl.Expr:
-        """ Polars expression for the standard error of the mean. """
-        c = pl.col(col).drop_nans().drop_nulls()
-        return c.std() / c.count().cast(pl.Float64).sqrt()
-    
-    def pl_expr_circ_mean(self, col: str) -> pl.Expr:
-        """ Polars expression for the circular mean (radians). """
-        c = pl.col(col).filter(pl.col(col).is_finite())
-        return pl.arctan2(c.sin().mean(), c.cos().mean())
-
-    def pl_expr_circ_var(self, col: str) -> pl.Expr:
-        """ Polars expression for the circular variance defined as 1 - R. """
-        c = pl.col(col).filter(pl.col(col).is_finite())
-        sin_ = c.sin().mean()
-        cos_ = c.cos().mean()
-        return 1.0 - (sin_.pow(2) + cos_.pow(2)).sqrt()
-
-    def wrap_pi(self, a: np.ndarray) -> np.ndarray:
-        """ Wrap angles in radians to the range [-π, π]. """
-        return (a + np.pi) % (2 * np.pi) - np.pi
-
-    def sem(self, a, **kw) -> float:
-        """ Standard error of the mean. """
-        a = np.asarray(a, dtype=float)
-        a = a[np.isfinite(a)]
-        if a.size < 2:
-            warn("Not enough finite data points to compute SEM.")
-            return np.nan
-        return np.std(a, ddof=1) / np.sqrt(a.size)
 
     def ci(self, a, **kw) -> tuple[float, float] | object:
         """
@@ -1738,7 +1732,7 @@ class Calc:
         a = a[np.isfinite(a)]
 
         if a.size < 2:
-            warn("Not enough finite data points to compute confidence interval.")
+            log("Not enough finite data points to compute confidence interval.", class_='DataError')  # TODO: Improve this exception
             return (np.nan, np.nan)
 
         cl = kw.get('ci_confidence', self.ci_confidence)
@@ -1786,12 +1780,12 @@ class Calc:
             except Exception as e:
                 log(f"Bootstrap confidence interval computation failed for both '{ci_method}' and fallback 'percentile' methods: {e}.",
                     f"Traceback:\n{traceback.format_exc()}",
-                    lvl='error', class_='FailedWarning')
+                    class_='FailedWarning')
                 return (np.nan, np.nan)
 
         if self._ci_method_used != ci_method:
             log(f"Requested method ('{ci_method}') cannot be used; falling back to '{self._ci_method_used}'.",
-                lvl='warning', class_='FailedWarning')
+                class_='FailedWarning')
             pass
 
         if kw.get('full_result', False):
@@ -1874,7 +1868,7 @@ class Calc:
 
         if not (np.isfinite(z0) and np.isfinite(a_hat)):
             log("BCa confidence interval cannot be computed: the bootstrap distribution is degenerate. Returning (np.nan, np.nan).",
-                lvl='warning', class_='FailedWarning')
+                class_='FailedWarning')
             return (np.nan, np.nan)
 
         z_lo = stats.norm.ppf(alpha)
@@ -2054,8 +2048,8 @@ class Calc:
         return tables
 
 
-    def units(self, col: str = None, **kwargs) -> dict[str, str] | str:
-        """Returns a dictionary of columns with their corresponding units or the corresponding units to the specified column."""
+    def units(self, col: str = None) -> dict[str, str] | str:
+        """ Returns a dictionary of columns with their corresponding units or the corresponding units to the specified column. """
 
         if self.metadata is not None:
             if 'timeunits' in self.metadata:

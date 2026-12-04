@@ -26,7 +26,7 @@ importer = ImportMyModules()
 importer.insert_path("peregrin")
 
 
-from peregrin.src.data_handler.data_loader import load_data
+from peregrin.src.data_handlers.data_loader import load_data
 from peregrin.src.object_interface import create_object
 
 # print(print(Path.cwd().resolve()))

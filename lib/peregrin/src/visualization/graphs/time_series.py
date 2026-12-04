@@ -13,8 +13,8 @@ from ..painter import paint
 
 from ..._pckg_log import log
 from ...utils import ensure_polars, is_empty, get_aliases
-from ...data_handler.categorizer import categorize
-from ...data_compute.data_frames import calc
+from ...data_handlers import filter_categories
+from ...data_computers import calc
 
 import warnings
 
@@ -51,7 +51,7 @@ class TimeSeries:
         self.kw = get_aliases(kw, self.ALIASES)
 
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
 
         self.x_col = self.kw.get('x', 'time_point')
         self.y_col = f'{metric}_{stat}'

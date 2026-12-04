@@ -9,17 +9,13 @@ from typing import Dict, List, Optional, Tuple
 from os import PathLike
 from concurrent.futures import ThreadPoolExecutor
 
-from warnings import warn
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
-
-
+from .._pckg_log import log
 from ..utils import get_aliases
-from ..data_compute.data_frames import calc
+from ..data_computers import calc
 import io
 
 
-from .df_metadata_manager import Input, InputMetadata
+from .metadata_manager import Input, InputMetadata
 from .directory_reader import make_tree, FileTree, ensure_cached, is_remote
 
 
@@ -39,9 +35,6 @@ class DataLoader:
         'spatial_units': ['spatialunits', 'spatialunit', 'spatial_units', 'spatial_unit'],
         'time_units': ['timeunits', 'timeunit', 'time_units', 'time_unit']
     }
-
-    def __init__(self):
-        pass
 
     def load_data(
         self, 
@@ -171,7 +164,6 @@ class DataLoader:
         pl.DataFrame
             A single DataFrame containing all loaded data, with condition and replicate labels assigned to each row.
         """
-
         self.retain = retain_cols if retain_cols is not None else kwargs.pop('retain', None)
         self.kwargs = get_aliases(kwargs, self.KEYWORD_ALIASES)
 
@@ -205,7 +197,7 @@ class DataLoader:
             depth = self._max_dict_depth(from_)
             leaves = self._iter_dict_tree(from_, depth)
         else:
-            raise TypeError("`from_` must be a str, PathLike, list, dict or FileTree.")
+            log("`from_` must be a str, PathLike, list, dict or FileTree.", class_='TypeError')
 
         # Category columns used (bottom-up), 'subsubgroup' is always the file level
         category_order = ['set', 'subset', 'group', 'subgroup', 'subsubgroup']
@@ -277,7 +269,7 @@ class DataLoader:
         - 'subsets'    -> dict keyed by set/subset
         - 'groups'     -> dict keyed down to group
         - 'subgroups'  -> dict keyed down to subgroup
-        -  None         -> dict keyed down to subsubgroup (unconcatenated leaves)
+        -  None        -> dict keyed down to subsubgroup (unconcatenated leaves)
         """
         if not records:
             return pl.DataFrame()
@@ -294,10 +286,7 @@ class DataLoader:
         }
         target = merge_levels.get(self.merge)
         if target is None:
-            raise ValueError(
-                f"Invalid merge option: {self.merge!r}. "
-                "Choose from 'all', 'sets', 'subsets', 'groups', 'subgroups', None."
-            )
+            log(f"Invalid <merge> value: {self.merge!r}. Must be one of 'all', 'sets', 'subsets', 'groups', 'subgroups', None.", class_='ValueError')
 
         full_order = ['set', 'subset', 'group', 'subgroup', 'subsubgroup']
         key_cats = [c for c in full_order[:target] if c in used_categories]
@@ -412,7 +401,7 @@ class DataLoader:
 
         if not all(col in df.columns for col in essential):
             missing = [col for col in essential if col not in df.columns]
-            raise ColumnsNotFoundError(f"missing columns: {missing}")
+            log(f"Missing columns: {missing}", class_='NotFoundError')
 
         if self.retain is None:
             df = df.select([
@@ -453,7 +442,8 @@ class DataLoader:
             case '.csv' | '.xls' | '.xlsx':
                 return self._read_table(filepath, ext)
             case _:
-                raise FileFormatError(f"{ext} is not supported. Supported formats include: .csv, .xls, .xlsx, .xml")
+                log(f"Unsupported file format: {ext}. Supported formats include: .csv, .xls, .xlsx, .xml", class_='FileFormatError')
+
 
     # GitHub raw URLs pinned to a commit SHA never change content -> cache them forever.
     _IMMUTABLE_URL = re.compile(r'^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/')
@@ -463,7 +453,7 @@ class DataLoader:
         try:
             return ensure_cached(url, immutable=bool(self._IMMUTABLE_URL.match(url)))
         except Exception as e:
-            raise InputError(f"Could not download {url}: {e}") from e
+            log(f"Could not download {url}: {e}", class_='FileImportError')
 
     def _prefetch(self, urls: list):
         """
@@ -614,12 +604,9 @@ class DataLoader:
                 except UnicodeDecodeError:
                     continue
 
-            raise FileFormatError(
-                f"Failed to decode CSV file: {filepath}. Tried encodings: {encodings}."
-            )
-
+            log(f"Failed to decode CSV file: {filepath}. Tried encodings: {encodings}.", class_='FileFormatError')
         except Exception as e:
-            raise FileFormatError(f"{str(e)} -> Failed to read file: {filepath}.")
+            log(f"Failed to read file: {filepath}. Error: {str(e)}", class_='FileImportError')
 
 
     def _read_excel_parts(self, filepath, metadata_row_index, skiprows) -> Tuple[List[str], Optional[List[str]], pl.DataFrame]:
@@ -697,8 +684,8 @@ class DataLoader:
                 return base
             else:
                 result = float(np.median(timeintervals))
-                warn((f"Non-uniformly spaced time point data -> will probably lead to incorrect data computation.\n"
-                               f"Observed time steps:\n{timeintervals}\nUsing: {result}"), InputWarning, 2)
+                log(f"Non-uniformly spaced time point data -> will probably lead to incorrect data computation.\n"
+                    f"Observed time steps:\n{np.unique(timeintervals)}\nUsing: {result}", class_='DataLoaderWarning')
                 return result
 
 
@@ -738,24 +725,6 @@ class DataLoader:
                     return col
         return None
     
-
-    def _guard_replicates(self, rep_lbl, file_info, data: pl.DataFrame, _rep_guard_list) -> pl.DataFrame:
-
-        if rep_lbl in _rep_guard_list:
-
-            count = _rep_guard_list.count(rep_lbl)
-            data = data.with_columns(
-                (pl.lit(f"{count}_") + pl.col('track_id').cast(pl.Utf8)).alias('track_id')
-            )
-
-            warn(message=f"Multiple ({count+1}) replicate labels: '{rep_lbl}' \n-> adding prefix: {count} to replicate label: {rep_lbl}\nFile info: {file_info}",
-                          category=LabelWarning,
-                          stacklevel=2)
-            
-            self.rep_multiplicates = True
-        
-        return data
-    
     
     def _py_numeric_df(self, df: pl.DataFrame) -> pl.DataFrame:
         """Attempt to cast every column to Float64, keeping the original
@@ -784,7 +753,7 @@ class DataLoader:
 
     def _convert_spatial(self, df: pl.DataFrame) -> pl.DataFrame:
         if self.spatialunits in (None, ""):
-            warn('No spatial units found in input files.\n Please specify the spatial units using `spatial_unit="<unit>"`.', InputWarning, stacklevel=2)
+            log("No spatial units found in imported files. Please specify the spatial units using <spatial_unit = 'unit'>.", class_='DataLoaderWarning')
             return df
         
         temp_args = get_aliases(
@@ -795,11 +764,7 @@ class DataLoader:
         to_unit = temp_args['to']
 
         if from_unit is None or to_unit is None:
-            warn(
-                message=f"Unsupported spatial conversion: {self.spatialunits} -> {self.kwargs.get('convert_spatial_to')}. Skipping conversion.",
-                category=LabelWarning,
-                stacklevel=2
-            )
+            log(f"Unsupported spatial conversion: {self.spatialunits} -> {self.kwargs.get('convert_spatial_to')}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
         from_unit = self.metadata._get_alias(from_unit)
@@ -823,7 +788,7 @@ class DataLoader:
     def _convert_time(self, df: pl.DataFrame) -> pl.DataFrame:
 
         if self.timeunits in (None, ""):
-            warn('No time units found in input files.\n Please specify the time units using `time_unit="<unit>"`.', InputWarning, stacklevel=2)
+            log("No time units found in imported files. Please specify the time units using <time_unit = 'unit'>.", class_='DataLoaderWarning')
             return df
         
         temp_args = get_aliases(
@@ -834,11 +799,7 @@ class DataLoader:
         to_unit = temp_args['to']
 
         if from_unit is None or to_unit is None:
-            warn(
-                message=f"Unsupported time conversion: {self.timeunits} -> {self.kwargs.get('convert_time_to')}. Skipping conversion.",
-                category=LabelWarning,
-                stacklevel=2
-            )
+            log(f"Unsupported time conversion: {self.timeunits} -> {self.kwargs.get('convert_time_to')}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
         from_unit = self.metadata._get_alias(from_unit)

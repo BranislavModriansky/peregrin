@@ -23,8 +23,8 @@ from .._tooltip_toolkit.color_formats import (
     quantitative, 
     matching
 )
-from ...data_handler.categorizer import categorize
-from ...data_compute.data_frames import calc
+from ...data_handlers import filter_categories
+from ...data_computers import calc
 
 
 class _Backdrop(Artist):
@@ -150,7 +150,7 @@ class ReconstructTracks:
         if is_empty(data):
             return GraphFormatter(self)
         if categories:
-            data = categorize(data, categories)
+            data = filter_categories(data, categories)
         
         data = data.sort(['track_uid', 'time_point'])
         self._cache_arrays(data)

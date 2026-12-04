@@ -6,8 +6,8 @@ matplotlib.use('Agg')
 import pytest
 from matplotlib.collections import PolyCollection
 
-from src.graphs._tooltip_toolkit import GraphFormatter
-from src.graphs.visualize.categories import SuperPlots
+from src.visualization._tooltip_toolkit import GraphFormatter
+from src.visualization.graphs.categories import SuperPlots
 
 
 def test_superviolin_uses_category_hierarchy_and_polars_statistics():

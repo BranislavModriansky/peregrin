@@ -4,18 +4,16 @@ import json
 import shutil
 import hashlib
 import threading
-from warnings import warn
 from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
+from .._pckg_log import log
 
 
 class HTTPStatusError(IOError):
-    """Raised when the server answered with an HTTP error status (e.g. 404)."""
+    """Raised when the server answeres with an HTTP error status (e.g. 404)."""
 
     def __init__(self, url, status):
         super().__init__(f"HTTP {status} for {url}")
@@ -24,18 +22,33 @@ class HTTPStatusError(IOError):
 
 
 def is_remote(path) -> bool:
-    """True if `path` is an http(s) URL."""
+    """True if **path** is an http(s) URL."""
     return isinstance(path, str) and path.strip().lower().startswith(('http://', 'https://'))
 
 
 def _http_response(url: str, headers: dict = None, timeout: float = 60):
     """
-    GET `url` and return (status, response_headers, body), requesting gzip transfer.
+    Get `url` and return (status, response_headers, body), requesting gzip transfer.
 
-    Tries the stdlib first, then `requests` and `urllib3` + `certifi` (which ship
-    their own CA bundle) to work around missing system certificates.
-    An HTTP error status is raised immediately as HTTPStatusError, without retrying;
-    304 Not Modified is returned (with an empty body), not raised.
+    First try *urllib*, then *requests*, and then *urllib3* + *certifi's* CA bundle.
+
+    An HTTP error status is raised immediately as HTTPStatusError, without retrying.
+    304 Not Modified error is returned and not raised.
+
+    Parameters
+    ----------
+    url : str
+        The URL to download.
+    headers : dict, optional
+        HTTP headers to include in the request.
+    timeout : float, optional
+        Timeout for the request in seconds.
+
+    Returns
+    -------
+    tuple
+        A `(status, response_headers, body)` where `status` is the HTTP status code,
+        `response_headers` is a dictionary of response headers, and `body` is the raw bytes of the response.
     """
     headers = {'User-Agent': 'peregrin', 'Accept-Encoding': 'gzip', **(headers or {})}
     errors = []
@@ -49,7 +62,7 @@ def _http_response(url: str, headers: dict = None, timeout: float = 60):
     except HTTPError as e:
         if e.code == 304:
             return 304, dict(e.headers), b''
-        raise HTTPStatusError(url, e.code) from e
+        log(f"HTTP error for {url}: {e.code}", class_=HTTPStatusError)
     except Exception as e:
         errors.append(f"urllib: {e}")
 
@@ -57,10 +70,10 @@ def _http_response(url: str, headers: dict = None, timeout: float = 60):
         import requests
         r = requests.get(url, headers=headers, timeout=timeout)
         if r.status_code >= 400:
-            raise HTTPStatusError(url, r.status_code)
+            log(f"HTTP error for {url}: {r.status_code}", class_=HTTPStatusError)
         return r.status_code, dict(r.headers), r.content
     except HTTPStatusError:
-        raise
+        log(f"HTTP error for {url}: {e.status}", class_=HTTPStatusError)
     except Exception as e:
         errors.append(f"requests: {e}")
 
@@ -69,32 +82,48 @@ def _http_response(url: str, headers: dict = None, timeout: float = 60):
         http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED", ca_certs=certifi.where())
         r = http.request("GET", url, headers=headers, timeout=float(timeout))
         if r.status >= 400:
-            raise HTTPStatusError(url, r.status)
+            log(f"HTTP error for {url}: {r.status}", class_=HTTPStatusError)
         return r.status, dict(r.headers), r.data
     except HTTPStatusError:
-        raise
+        log(f"HTTP error for {url}: {e.status}", class_=HTTPStatusError)
     except Exception as e:
         errors.append(f"urllib3: {e}")
 
-    raise IOError(f"Could not download {url}. Attempts:\n  " + "\n  ".join(errors))
-
+    log(f"Failed to download {url} after all attempts.", 
+        f"Attempts:\n  " + "\n  ".join(errors),
+        class_=IOError)
+    
+    return None
 
 def http_get(url: str, headers: dict = None, timeout: float = 60) -> bytes:
-    """Download `url` and return the raw bytes (no caching)."""
+    """
+    Download `url` and return the raw bytes without caching.
+    
+    Parameters
+    ----------
+    url : str
+        The URL to download.
+    headers : dict, optional
+        HTTP headers to include in the request.
+    timeout : float, optional
+        Timeout for the request in seconds.
+
+    Returns
+    -------
+    bytes
+        The raw bytes of the downloaded content.
+    """
     return _http_response(url, headers, timeout)[2]
 
 
 DEFAULT_CACHE_DIR = os.path.join(os.path.expanduser('~'), '.peregrin', 'cache')
 
-
 def _cache_dir():
     return os.environ.get('PEREGRIN_CACHE_DIR', DEFAULT_CACHE_DIR)
-
 
 def clear_cache():
     """Delete all locally cached remote files."""
     shutil.rmtree(_cache_dir(), ignore_errors=True)
-
 
 def ensure_cached(url: str, headers: dict = None, timeout: float = 60, immutable: bool = False) -> str:
     """
@@ -135,12 +164,12 @@ def ensure_cached(url: str, headers: dict = None, timeout: float = 60, immutable
     try:
         status, resp_headers, body = _http_response(url, conditional, timeout)
     except HTTPStatusError:
-        raise
+        log(f"HTTP error for {url}", class_=HTTPStatusError)
     except Exception as e:
         if has_cache:
-            warn(f"Could not reach {url} ({e}) -> using the locally cached copy.", InputWarning)
+            log(f"Could not reach {url} ({e}) -> using the locally cached copy.", class_='FetchWarning')
             return data_path
-        raise
+        log(f"HTTP error for {url}: {e}", class_=HTTPStatusError)
 
     if status == 304 and has_cache:
         return data_path
@@ -192,6 +221,8 @@ class FileTree:
     def _is_data_file(self, name):
         return name.lower().endswith(self.ALLOWED_EXTENSIONS)
 
+    # --- local
+
     def _build(self, root_path):
         tree = {}
         for entry in os.scandir(root_path):
@@ -201,7 +232,7 @@ class FileTree:
                 tree[entry.name] = str(os.path.join(root_path, entry.name))
         return tree
 
-    # ---------------------------------------------------------------- remote
+    # --- remote
 
     @staticmethod
     def _remote_root_name(url):
@@ -214,7 +245,7 @@ class FileTree:
             return self._build_github(*github)
         return self._build_http_index(url)
 
-    # --- GitHub
+    # --- specifically GitHub
 
     @staticmethod
     def _parse_github_url(url):
@@ -229,18 +260,18 @@ class FileTree:
 
         segments = [unquote(s) for s in parsed.path.split('/') if s]
         if len(segments) < 2:
-            raise FileFinderError(f"Not a GitHub repository URL: '{url}'.")
+            log(f"Invalid GitHub URL: '{url}'.", class_='FileFinderError')
 
         owner, repo = segments[0], segments[1].removesuffix('.git')
         rest = segments[2:]
 
         if rest and rest[0] != 'tree':
-            raise FileFinderError(
-                f"'{url}' does not point to a GitHub directory. "
-                f"Use a URL of the form https://github.com/<owner>/<repo>/tree/<branch>/<path>."
-            )
+            log(f"GitHub URL does not point to a directory: '{url}'.", 
+                "Use a URL of the form https://github.com/<owner>/<repo>/tree/<branch>/<path>.",
+                class_='FileFinderError')
 
         return owner, repo, rest[1:]
+
 
     def _github_api(self, endpoint):
         headers = {'Accept': 'application/vnd.github+json'}
@@ -251,11 +282,10 @@ class FileTree:
             return json.loads(http_get(f"{self.GITHUB_API}/{endpoint}", headers=headers))
         except HTTPStatusError as e:
             if e.status in (403, 429):
-                raise FileFinderError(
-                    "GitHub API request was refused (likely rate limit exceeded). "
-                    "Set a GITHUB_TOKEN environment variable to raise the limit."
-                ) from e
-            raise
+                log("GitHub API request was refused (likely rate limit exceeded).",
+                    "Set a GITHUB_TOKEN environment variable to raise the limit.",
+                    class_='FileFinderError')
+
 
     def _build_github(self, owner, repo, ref_and_path):
         repo_api = f"repos/{quote(owner)}/{quote(repo)}"
@@ -271,12 +301,12 @@ class FileTree:
             except HTTPStatusError as e:
                 if e.status in (404, 422):
                     continue
-                raise
+                log(f"Error while accessing GitHub API for ref '{ref}' in repository '{owner}/{repo}': {e}",
+                    class_=HTTPStatusError)
             break
         else:
-            raise FileFinderError(
-                f"Could not resolve branch/path '{'/'.join(ref_and_path)}' in GitHub repository '{owner}/{repo}'."
-            )
+            log(f"Could not resolve branch/path '{'/'.join(ref_and_path)}' in GitHub repository '{owner}/{repo}'.",
+                class_='FileFinderError')
 
         # Pin file URLs to the resolved commit SHA: such URLs are immutable, so
         # downloads can be cached locally forever, while a branch update yields
@@ -293,7 +323,7 @@ class FileTree:
         if path and not any(
             item['path'] == path and item['type'] == 'tree' for item in listing['tree']
         ):
-            raise FileFinderError(f"Directory '{path}' not found in GitHub repository '{owner}/{repo}' at '{ref}'.")
+            log(f"Directory '{path}' not found in GitHub repository '{owner}/{repo}' at '{ref}'.", class_='FileFinderError')
 
         tree = {}
         for item in listing['tree']:
@@ -322,12 +352,10 @@ class FileTree:
             entries = self._github_api(endpoint)
         except HTTPStatusError as e:
             if e.status == 404:
-                raise FileFinderError(
-                    f"Directory '{path}' not found in GitHub repository '{owner}/{repo}' at '{ref}'."
-                ) from e
-            raise
+                log(f"Directory '{path}' not found in GitHub repository '{owner}/{repo}' at '{ref}'.", class_='FileFinderError')
+            log(f"Error while accessing GitHub API for directory '{path}' in repository '{owner}/{repo}' at ref '{ref}': {e}", class_='FileFinderError')
         if not isinstance(entries, list):
-            raise FileFinderError(f"'{path}' in GitHub repository '{owner}/{repo}' is not a directory.")
+            log(f"'{path}' in GitHub repository '{owner}/{repo}' is not a directory.", class_='FileFinderError')
 
         tree = {}
         for entry in sorted(entries, key=lambda e: e['name']):
@@ -359,7 +387,7 @@ class FileTree:
         try:
             html = http_get(url).decode('utf-8', errors='replace')
         except HTTPStatusError as e:
-            raise FileFinderError(f"Could not list remote directory '{url}' (HTTP {e.status}).") from e
+            log(f"HTTP error for {url}: {e}", class_=HTTPStatusError)
 
         parser = _LinkParser()
         parser.feed(html)
@@ -395,12 +423,11 @@ class FileTree:
         files = {name for name, sub in tree.items() if not isinstance(sub, dict)}
 
         if folders and files:
-            raise FileFinderError(
-                f"Invalid structure at '{path}': folder contains both "
-                f"subfolders and data files.\n"
-                f"  Subfolders: {sorted(folders)}\n"
-                f"  Data files: {sorted(files)}"
-            )
+            log(f"Invalid structure at '{path}': folder contains both subfolders and data files.", 
+                f" Subfolders: {sorted(folders)}",
+                f" Data files: {sorted(files)}",
+                class_='FileFinderError', sep='\n')
+            return
 
         for name, subtree in folders.items():
             self._guard(subtree, path=f"{path}/{name}")
@@ -482,7 +509,7 @@ class FileTree:
         elif type == 'list':
             return self._tree_to_list(current)
         else:
-            raise ValueError("Invalid type. Use 'dict' or 'list'.")
+            log(f"Invalid <type> specified: '{type}'. Use 'dict' or 'list'.", class_='ValueError')
         
 
     def _tree_to_list(self, tree):
