@@ -280,33 +280,43 @@ class Calc:
     )
 
     COLUMNS = {
-        'SPOTS': [
-            'track_id', 'track_uid', 'time_point', 'frame', 
-            'x_coordinate', 'y_coordinate', 'distance', 'direction',
-        ],
-        'TRACKS': [
-            'track_id', 'track_uid', 'y_location', 'x_location',
-            'track_length', 'track_displacement', 'directionality',
-            'speed_min', 'speed_max', 'speed_mean', 'speed_sd', 'speed_median',
-            'mean_straight_line_speed', 'forward_progression_linearity',
-            'greatest_distance', 'straightness',
-            'track_start_frame', 'track_end_frame',
-            'track_points', 'direction_mean', 'direction_var', 
-            'mean_directional_change', 'mean_directional_change_rate'
-        ],
-        'TIMEPOINTS': [
-            'time_point', 'frame', 'tracks_contributing',
-            'cum_track_length', 'cum_track_displacement',
-            'cum_directionality', 'cum_speed_mean',
-            'instantaneous_speed_mean', 'cum_mean_straight_line_speed',
-            'cum_forward_progression_linearity',
-            'cum_sum_directional_change', 'cum_mean_directional_change',
-        ],
-        'TIMELAGS': [
-            'time_lag', 'frame_lag', 'MSD', 'MSD_min', 'MSD_max', 'MSD_sd', 
-            'tracks_contributing', 'position_pairs_contributing', 
-            'directional_change_mean', 'directional_change_var',
-        ]
+        'spots': {
+            'categorical': ['track_id'],
+            'continuous':  ['time_point', 'frame', 'x_coordinate', 'y_coordinate', 'distance', 'direction']
+        },
+        'tracks': {
+            'categorical': ['track_id', 'track_uid'],
+            'continuous': [
+                'y_location', 'x_location',
+                'track_length', 'track_displacement', 'directionality',
+                'speed_min', 'speed_max', 'speed_mean', 'speed_sd', 'speed_median',
+                'mean_straight_line_speed', 'forward_progression_linearity',
+                'greatest_distance', 'straightness',
+                'track_start_frame', 'track_end_frame',
+                'track_points', 'direction_mean', 'direction_var', 
+                'mean_directional_change', 'mean_directional_change_rate'
+            ]
+        },
+        'timepoints': {
+            'categorical': ['grouping_level'],
+            'continuous': [
+                'time_point', 'frame', 'tracks_contributing',
+                'cum_track_length', 'cum_track_displacement',
+                'cum_directionality', 'cum_speed_mean',
+                'instantaneous_speed_mean', 'cum_mean_straight_line_speed',
+                'cum_forward_progression_linearity',
+                'cum_sum_directional_change', 'cum_mean_directional_change',
+            ]
+        },
+        'timelags': {
+            'categorical': ['grouping_level'],
+            'continuous': [
+                'time_lag', 'frame_lag',
+                'MSD', 'MSD_min', 'MSD_max', 'MSD_sd', 
+                'tracks_contributing', 'position_pairs_contributing', 
+                'directional_change_mean', 'directional_change_var',
+            ]
+        }
     }
 
     UNIT_TO_SECONDS = {
@@ -408,6 +418,42 @@ class Calc:
             ci_statistic        = self._validate_ci_statistic(configure('ci_statistic'))
         )
 
+    def columns(self, which: str, dtype: Optional[Literal['categorical', 'continuous']] = None, df: Optional[pl.DataFrame] = None) -> list[str]:
+        """
+        Get columns for a given data frame from (`'spots'`, `'tracks'`, `'timepoints'`, `'timelags'`), optionally filtered by a specific type (`'categorical'` or `'continuous'`).
+
+        Parameters
+        ----------
+        which : str
+            One of `'spots'`, `'tracks'`, `'timepoints'`, `'timelags'`.
+        dtype : Optional[Literal['categorical', 'continuous']]
+            If specified, only return columns of this data type (`'categorical'` or `'continuous'`).
+
+        Returns
+        -------
+        list[str]
+            List of column names matching the criteria.
+        """
+        columns = self.COLUMNS[which.lower()]
+
+        if dtype == 'continuous':  
+            return columns['continuous']
+        
+        result = self.DEFAULT_CATEGORIES
+
+        if which.lower() in ('timepoints', 'timelags'):
+            pop = ['track_id', 'track_uid']
+            if 'grouping_level' in df.columns:
+                pop += [col for col in result if col in df['grouping_level'].unique()]
+            result = [col for col in result if col not in pop]
+
+        result += columns['categorical']
+        if dtype is None:
+            result += columns['continuous']
+
+        return result
+        
+
 
     
     # DataFrame computation methods
@@ -443,16 +489,17 @@ class Calc:
 
         if is_empty(df):
             warn("Input DataFrame is empty. No computations performed.")
-            return pl.DataFrame(schema = {c: pl.Float64 for c in self.COLUMNS['SPOTS']})
+            return pl.DataFrame(schema = {c: pl.Float64 for c in self.columns('spots')})
 
         df = self._guard_df(df)
 
-        grouping_cols = [col for col in self.DEFAULT_CATEGORIES if col in df.columns]
-
-        df = self.assign_track_uid(df)
-        df = df.sort(grouping_cols + ['track_uid', 'time_point'])
-
         uid = 'track_uid'
+        df = self.assign_track_uid(df, uid)
+        
+        self.DEFAULT_CATEGORIES = [col for col in self.DEFAULT_CATEGORIES if col in df.columns]
+        grouping_cols = self.DEFAULT_CATEGORIES
+
+        df = df.sort(grouping_cols + ['time_point'])
 
         # frame: dense rank of time_point per track (0-based)
         df = df.with_columns(
@@ -484,7 +531,7 @@ class Calc:
         ).drop(['_dx', '_dy'])
         
         keep = [c for c in df.columns
-                if c in self.COLUMNS['SPOTS'] 
+                if c in self.columns('spots')
                 or c in grouping_cols]
         df = df.select(keep)
 
@@ -495,6 +542,15 @@ class Calc:
             df = self.signify(df)
         if self.decimal_places:
             df = self.norm_decimals(df)
+
+        
+        if (df['track_id'] % 1 == 0).all():
+            df = df.with_columns(
+                pl.col('track_id').cast(pl.Int64)
+            )
+        df = df.with_columns(
+            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('spots', 'categorical')]
+        )
 
         return df
 
@@ -553,12 +609,12 @@ class Calc:
         """
         if is_empty(df):
             warn("Input DataFrame is empty. No computation performed.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TRACKS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('tracks')})
         
         df = ensure_polars(df)
         df = df.clone()
 
-        cat_cols = [col for col in self.DEFAULT_CATEGORIES if col in df.columns]
+        cat_cols = [col for col in self.columns('tracks', 'categorical') if col in df.columns]
 
         df = self.assign_track_uid(df)
         df = df.sort(['track_uid', 'time_point'])
@@ -569,7 +625,7 @@ class Calc:
         df = self._enrich_spots(df, timeinterval = timeinterval, **kwargs)
 
         # Stash categorical identifiers to merge them back into the result
-        stash = [c for c in cat_cols if c != 'track_uid']
+        stash = [col for col in cat_cols if col not in ('track_id', 'track_uid')]
         stash = df.select(['track_uid'] + stash).unique(subset=['track_uid'], keep='first')
 
         if subset is not None:
@@ -595,9 +651,7 @@ class Calc:
         out = stash.join(agg, on='track_uid', how='right')
 
         # Drop spot-level columns that leaked through
-        keep = [c for c in out.columns 
-                if c in self.COLUMNS['TRACKS']
-                or c in cat_cols]
+        keep = [col for col in out.columns if col in self.columns('tracks')]
         
         out = out.select(keep).unique(maintain_order=True)
 
@@ -605,6 +659,11 @@ class Calc:
             out = self.signify(out)
         if self.decimal_places:
             out = self.norm_decimals(out)
+
+        
+        df = df.with_columns(
+            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('spots', 'categorical') if type(df[col]) != pl.Categorical]
+        )
 
         return out
 
@@ -662,11 +721,11 @@ class Calc:
         error and circular statistics are polars expressions.
         """
         if is_empty(df):
-            warn("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMEPOINTS']})
+            log("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.", class_='EmptyDataError')
+            return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('timepoints')})
         if df['time_point'].n_unique() < 2:
-            warn("Not enough time points available for time interval statistics computations. Returning an empty schema DataFrame.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMEPOINTS']})
+            log("Not enough time points available for time point statistics computations. Returning an empty schema DataFrame.", class_='InsufficientDataError')
+            return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('timepoints')})
 
         kwargs = get_aliases(kwargs, self.ALIASES)
 
@@ -712,7 +771,7 @@ class Calc:
 
         if not level_frames:
             warn("No level frames were generated.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMEPOINTS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in self.columns('timepoints')})
 
         out = pl.concat(level_frames, how='diagonal_relaxed')
 
@@ -726,6 +785,10 @@ class Calc:
             out = self.signify(out)
         if self.decimal_places:
             out = self.norm_decimals(out)
+
+        out = out.with_columns(
+            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timepoints', 'categorical') if type(out[col]) != pl.Categorical]
+        )
 
         return out
 
@@ -778,10 +841,11 @@ class Calc:
         Pair-building stays numpy-vectorized, all aggregation runs through a
         single polars `group_by().agg()` per grouping level.
         """
+        timelags_cols = self.columns('timelags')
 
         if is_empty(df):
             warn("Input DataFrame is empty. Returning an empty DataFrame with the expected schema.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMELAGS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         kwargs = get_aliases(kwargs, self.ALIASES)
 
@@ -808,7 +872,7 @@ class Calc:
         # Unique time points
         if df['time_point'].n_unique() < 2:
             warn("Not enough time points available for time interval statistics computations. Returning an empty schema DataFrame.")
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMELAGS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         timeinterval = self._resolve_timeinterval(df, metadata = kwargs.get('metadata', None))
 
@@ -829,7 +893,7 @@ class Calc:
         )
 
         if is_empty(temp) or int(temp['_frame'].max()) < 1:
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMELAGS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         max_lag = int(temp['_frame'].max())
 
@@ -876,7 +940,7 @@ class Calc:
                 turn_lag.append(np.full(ti.size, lag, dtype=np.int64))
 
         if not msd_idx:
-            return pl.DataFrame(schema={c: pl.Float64 for c in self.COLUMNS['TIMELAGS']})
+            return pl.DataFrame(schema={c: pl.Float64 for c in timelags_cols})
 
         # Row positions (into `temp`) of the first point of every pair; used per
         # level to look up the group code without rebuilding the pairs.
@@ -993,6 +1057,10 @@ class Calc:
             out = self.signify(out)
         if self.decimal_places:
             out = self.norm_decimals(out)
+
+        out = out.with_columns(
+            *[pl.col(col).cast(pl.String).cast(pl.Categorical) for col in self.columns('timelags', 'categorical') if (col in out.columns and type(out[col]) != pl.Categorical)]
+        )
 
         return out
 
@@ -1456,15 +1524,14 @@ class Calc:
         return timeinterval
     
 
-    def assign_track_uid(self, df: pl.DataFrame) -> pl.DataFrame:
+    def assign_track_uid(self, df: pl.DataFrame, uid: str = 'track_uid') -> pl.DataFrame:
         """ Creates a unique track identifier `track_uid` by combining the category columns present 
             in the DataFrame with `track_id` -> each existing track gets its own unique identifier. """
 
-        if 'track_uid' in df.columns:
+        if uid in df.columns:
             return df
 
-        grouping_cols = [c for c in self.DEFAULT_CATEGORIES
-                         if c in df.columns and c != 'track_uid']
+        grouping_cols = [col for col in self.DEFAULT_CATEGORIES if col != uid]
 
         if 'track_id' in df.columns:
             grouping_cols = grouping_cols + ['track_id']
@@ -1475,8 +1542,8 @@ class Calc:
         keys = (
             df.select(grouping_cols)
               .unique(maintain_order=True)
-              .with_row_index('track_uid', 1)
-              .with_columns(pl.col('track_uid').cast(pl.Int64))
+              .with_row_index(uid, 1)
+              .with_columns(pl.col(uid).cast(pl.Int64))
         )
         return df.join(keys, on=grouping_cols, how='left')
 
@@ -1515,7 +1582,7 @@ class Calc:
         if not isinstance(exclude, list):
             exclude = [exclude] if exclude is not None else []
 
-        cat_group_cols = [col for col in self.DEFAULT_CATEGORIES if col in df_cols]
+        cat_group_cols = self.DEFAULT_CATEGORIES
 
         if not is_empty(exclude):
             cat_group_cols = [col for col in cat_group_cols if col not in exclude]

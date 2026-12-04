@@ -29,37 +29,17 @@ class VonmisesPDF:
     THETA_LINESPACE = 1440
     KAPPA = 25
 
-    # def __self__(): ...
-
     def plot_colormesh(
         self,
         data: pl.DataFrame,
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> 'GraphFormatter':
-        data = ensure_polars(data).clone()
         self.kw = kw
-
-        if is_empty(data):
-            return GraphFormatter(self)
-        
-        if categories:
-            data = categorize(data, categories)
-
-        data = self._check_df(data)
-
-        self.angles  = self._get_angles(data)
-        if self.angles.size < 2:
-            log(f"Input array has less than 2 valid data points: {self.angles.size}", class_="InsufficientDataError")
-            return None
+        theta = self._graph_primer(data, categories)
 
         fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
         
-        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
-        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
-        kappa = self.kw.get('kappa', self.KAPPA)
-
-        self.result = self.compute_vonmises_pdf(self.angles, theta, kappa)
         values = self.result['function']
         bounds = self.result['theoretical_bounds']
 
@@ -71,8 +51,8 @@ class VonmisesPDF:
             self.kw.get('vmax', bounds[1]),
         )
         
-        self.rmax = self.kw.get('rmax', 2.0)
-        self.rmin = self.kw.get('rmin', 1.135)
+        rmax = self.kw.get('rmax', 2.0)
+        rmin = self.kw.get('rmin', 1.135)
 
         cmap = retrieve_cmap(self.kw.get('cmap', 'default'))
         
@@ -84,7 +64,7 @@ class VonmisesPDF:
         colormesh_norm = Normalize(*bounds)
         ax.pcolormesh(
             theta_space,
-            [self.rmin, self.rmax],
+            [rmin, rmax],
             values[np.newaxis, :],
             cmap=cmap,
             norm=colormesh_norm
@@ -95,7 +75,7 @@ class VonmisesPDF:
         theta_line = np.linspace(0, 2 * np.pi, 500)
         ax.plot(
             theta_line,
-            np.full_like(theta_line, self.rmin),
+            np.full_like(theta_line, rmin),
             color='black',
             linewidth=0.9,
             zorder=2
@@ -105,7 +85,7 @@ class VonmisesPDF:
         #     for angle in range(0, 360, 45):
         #         ax.text(
         #             np.deg2rad(angle),
-        #             self.rmax + 0.1,
+        #             rmax + 0.1,
         #             f"{angle}°",
         #             ha='center',
         #             va='center',
@@ -146,29 +126,11 @@ class VonmisesPDF:
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> 'GraphFormatter':
-        data = ensure_polars(data).clone()
         self.kw = kw
-
-        if is_empty(data):
-            return GraphFormatter(self)
-        
-        if categories:
-            data = categorize(data, categories)
-
-        data = self._check_df(data)
-
-        self.angles  = self._get_angles(data)
-        if self.angles.size < 2:
-            log(f"Input array has less than 2 valid data points: {self.angles.size}", class_="InsufficientDataError")
-            return None
+        theta = self._graph_primer(data, categories)
 
         fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
-        
-        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
-        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
-        kappa = self.kw.get('kappa', self.KAPPA)
 
-        self.result = self.compute_vonmises_pdf(self.angles, theta, kappa)
         values = self.result['function']
         bounds = self.result['theoretical_bounds']
 
@@ -242,6 +204,30 @@ class VonmisesPDF:
             'theoretical_bounds': (theoretical_min, theoretical_max),
             'function': function
         }
+
+    def _graph_primer(self, data: pl.DataFrame, categories: Optional[dict[str, list[Any]]] = None) -> np.ndarray:
+        data = ensure_polars(data).clone()
+
+        if is_empty(data):
+            return GraphFormatter(self)
+        
+        if categories:
+            data = categorize(data, categories)
+
+        data = self._check_df(data)
+
+        self.angles  = self._get_angles(data)
+        if self.angles.size < 2:
+            log(f"Input array has less than 2 valid data points: {self.angles.size}", class_="InsufficientDataError")
+            return None
+        
+        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
+        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
+        kappa = self.kw.get('kappa', self.KAPPA)
+
+        self.result = self.compute_vonmises_pdf(self.angles, theta, kappa)
+
+        return theta
 
 
     def _check_df(self, data: pl.DataFrame) -> pl.DataFrame:
@@ -345,14 +331,10 @@ class VonmisesPDF:
 
 
 
-# class PolarHist:
-def _(): 
-    return
+class PolarHist:
 
     THETA_LINESPACE = 1440
     KAPPA = 25
-
-    # def __self__(): ...
 
     def __call__(
         self,

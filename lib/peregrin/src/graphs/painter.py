@@ -58,16 +58,29 @@ class Dyes:
     cmaps = (*quantitative_cmaps, *qualitative_cmaps)
 
     @staticmethod
-    def color_type(color: Any) -> str:
+    def determine_color_type(color: Any) -> str:
+        """
+        Determine the type of a given color.
+
+        Parameters
+        ----------
+        color : Any
+            Color object.
+
+        Returns
+        -------
+        str
+            One of `'qn_cmap'`, `'ql_cmap'`, `'single'`, or `'unknown'`.
+        """
         if isinstance(color, str):
             if color in Dyes.quantitative_cmaps:
-                return "qn_cmap"
+                return 'qn_cmap'
             if color in Dyes.qualitative_cmaps:
-                return "ql_cmap"
+                return 'ql_cmap'
             color = color.strip()
         if mcolors.is_color_like(color):
-            return "single"
-        return "unknown"
+            return 'single'
+        return 'unknown'
 
 
 class ColorGenerator:
@@ -197,6 +210,21 @@ class Cmaps:
 
     @classmethod
     def retrieve_palette(cls, palette: Optional[str | Iterable[tuple | list]] = "peregrin_ql", categories: tuple | list = None) -> dict:
+        """
+        Retrieve a color palette based on the specified palette name or iterable of colors.
+
+        Parameters
+        ----------
+        palette : Optional[str | Iterable[tuple | list]]
+            The name of the palette or an iterable of colors.
+        categories : Optional[tuple | list]
+            The categories to map the colors to.
+
+        Returns
+        -------
+        dict
+            A dictionary mapping categories to colors or the palette itself if categories are not provided.
+        """
         
         if palette in ('peregrin_ql', 'default'):
             palette = Dyes.peregrin_cmap_ql
@@ -229,10 +257,26 @@ class Cmaps:
 
     @classmethod
     def retrieve_cmap(cls, cmap: str | mcolors.Colormap) -> mcolors.Colormap:
+        """
+        Retrieve a colormap based on the given name or Colormap object.
+
+        Parameters
+        ----------
+        cmap : str | mcolors.Colormap
+            The name of the colormap or a Colormap object.
+
+        Returns
+        -------
+        mcolors.Colormap
+            The corresponding Matplotlib colormap.
+        """
 
         if isinstance(cmap, mcolors.Colormap):
             return cmap
 
+        if cmap == 'default':
+            cmap = 'peregrin_qn'
+        
         # Create a colormap from a qualitative palette if applicable
         if cmap in Dyes.qualitative_cmaps or cmap == 'peregrin_qn':
             palette = cls.retrieve_palette(cmap)
@@ -787,4 +831,4 @@ is_color_code = color_generator.is_color_code
 
 paint = Painter().paint
 
-color_type = Dyes.color_type
+determine_color_type = Dyes.determine_color_type
