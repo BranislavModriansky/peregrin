@@ -1,25 +1,10 @@
 from __future__ import annotations
 
-import traceback
-import warnings
-import numpy as np
-import polars as pl
-from scipy import stats
-from typing import Any, Callable, Literal, Optional, Dict, List
-
 from .utils import is_empty
-from .data_computers.data_frames import Calc
+from .data_compute import Calc
 
-# from ._pckg_exceptions._pckg_errors import *
-# from ._pckg_exceptions._pckg_warnings import *
-
-
-import re
-import urllib.request
-from pathlib import Path
-import matplotlib.font_manager as fm
-import matplotlib as mpl
-
+import polars as pl
+from typing import Any, Literal, Optional
 
 
 
@@ -121,7 +106,7 @@ class DataObject(Calc):
         if self.spots_df is None:
             return f"<DataObject: empty, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
         else:
-            from .data_computers import calc
+            from .data_compute import calc
             categories = [cat for cat in self.spots_df.columns if cat in calc.DEFAULT_CATEGORIES]
             return f"<DataObject: bytes={self.spots_df.estimated_size()}, height={self.spots_df.height}, width={self.spots_df.width}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
 
@@ -302,14 +287,14 @@ class DataObject(Calc):
             timepoints_data: pl.DataFrame = None,
             **kw,
         ):
-            from .visualization.graphs.time_series import plot_ts
+            from .graph_assembly.graphs.time_series import plot_ts
             data = timepoints_data if timepoints_data is not None else self.spots_df
             return plot_ts(data, metric, stat, categories, band, **kw)
 
 
     def plot_tracks(self, **kwargs):
         """Reconstruct and plot trajectories from the stored Spots_df."""
-        from .visualization.graphs.tracks import reconstruct
+        from .graph_assembly.graphs.tracks import reconstruct
         return reconstruct(self.spots_df, **kwargs)
 
     def msd(
@@ -322,7 +307,7 @@ class DataObject(Calc):
         timelags_data: pl.DataFrame = None,
         **kwargs
     ):
-        from .visualization.graphs.mean_squared_displacement import msd
+        from .graph_assembly.graphs.mean_squared_displacement import msd
 
         data = timelags_data if timelags_data is not None else self.spots_df
         return msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
@@ -330,27 +315,27 @@ class DataObject(Calc):
 
     def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
         """Plot the turning-angle heatmap from the stored Spots_df."""
-        from .visualization.graphs.mean_squared_displacement import turn_angles
+        from .graph_assembly.graphs.mean_squared_displacement import turn_angles
         return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
 
 
     def plot_directionality_distribution_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
         """Plot von Mises PDF from the stored Spots_df."""
-        from .visualization.graphs.directional_distribution import plot_directional_distribution_colormesh
+        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_colormesh
 
         data = track_data if track_data is not None else self.spots_df
         return plot_directional_distribution_colormesh(data, **kwargs)
 
     def plot_directionality_distribution_line(self, track_data: pl.DataFrame = None, **kwargs):
         """Plot the von Mises PDF as an area plot from the stored Spots_df."""
-        from .visualization.graphs.directional_distribution import plot_directional_distribution_line
+        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_line
 
         data = track_data if track_data is not None else self.spots_df
         return plot_directional_distribution_line(data, **kwargs)
 
     def plot_directionality_distribution_hist(self, track_data: pl.DataFrame = None, **kwargs):
         """Plot the directional distribution histogram from the stored Spots_df."""
-        from .visualization.graphs.directional_distribution import plot_directional_distribution_rosechart
+        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_rosechart
 
         data = track_data if track_data is not None else self.spots_df
         return plot_directional_distribution_rosechart(data, **kwargs)
@@ -372,8 +357,9 @@ class DataObject(Calc):
         track_data: pl.DataFrame = None,
         **kw
     ):
-        from .visualization.graphs.categories import superviolins
+        from .graph_assembly.graphs.categories import superviolins
         data = track_data if track_data is not None else self.spots_df
         return superviolins(data, metric, stats, substats, categories, **kw)
 
 create_object = DataObject()
+
