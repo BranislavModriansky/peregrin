@@ -115,7 +115,7 @@ class VonmisesPDF:
 
         angles, theta, kappa = self._graph_primer(data, categories)
 
-        fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
+        fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
 
         density = vonmises_pdf_density(angles, theta, kappa)
         bounds = vonmises_pdf_bounds(kappa)
@@ -206,7 +206,7 @@ class VonmisesPDF:
         self.kw = kw
         angles, theta, kappa = self._graph_primer(data, categories)
 
-        fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
+        fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
 
         density = vonmises_pdf_density(angles, theta, kappa)
         bounds  = vonmises_pdf_bounds(kappa)
@@ -219,40 +219,45 @@ class VonmisesPDF:
             self.kw.get('vmax', bounds[1]),
         )
 
-        line = self.kw.get('line', False)
-        outline_color = self.kw.get('outline_color', 'blend in')
-        if outline_color == 'blend in':
-            outline_color = self.kw.get('background', 'white')
-        outline_width = self.kw.get('outline_width', 0)
-        kde_fill = self.kw.get('kde_fill', True)
-        kde_fill_color = self.kw.get('kde_fill_color', 'blue')
-        kde_fill_alpha = self.kw.get('kde_fill_alpha', 0.4)
+        line = self.kw.get('line', True)
+        fill = self.kw.get('fill', True)
+        line_color = self.kw.get('color', 'royalblue')
+        fill_color = self.kw.get('fill_color', 'match')
+        if fill_color == 'match':
+            fill_color = line_color
+        line_width = self.kw.get('line_width', 2)
+        fill_alpha = self.kw.get('fill_alpha', 0.4)
 
         if line:
             ax.plot(
                 theta, 
                 density, 
-                color=outline_color,
-                linewidth=outline_width,
+                color=line_color,
+                linewidth=line_width,
                 zorder=9 
             )
         
-        if kde_fill:
+        if fill:
             ax.fill_between(
                 theta, 
                 0, 
                 density, 
-                color=kde_fill_color, 
-                alpha=kde_fill_alpha,
+                color=fill_color, 
+                alpha=fill_alpha,
                 zorder=5,
                 linewidth=0
             )
 
-        self._mean_dir_dial(ax, angles, density, theta)
+        self._dials(ax, angles, density, theta)
         self._annotate_theta_axis(ax)
         self._annotate_dens_r_axis(ax, bounds[1])
+
+        ax.grid(self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'whitesmoke'))
         ax.set_facecolor(self.kw.get('background', 'white'))
         fig.set_facecolor(self.kw.get('facecolor', 'none'))
+
+        ax.set_xlabel(self.kw.get('xlabel', 'Direction'), color=self.kw.get('text_color', 'black'))
+        ax.set_ylabel(self.kw.get('ylabel', 'von Mises PDF'), color=self.kw.get('text_color', 'black'))
 
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
@@ -283,15 +288,15 @@ class VonmisesPDF:
         return angles, theta, kappa
 
 
-    def _mean_dir_dial(self, ax, angles, density, theta) -> None:
-        show_abs_average = self.kw.get('show_abs_average', True)
-        mean_angle_color = self.kw.get('mean_angle_color', 'black')
-        mean_angle_width = self.kw.get('mean_angle_width', 3)
-        peak_direction_trend = self.kw.get('peak_direction_trend', False)
-        peak_direction_trend_color = self.kw.get('peak_direction_trend_color', 'red')
-        peak_direction_trend_width = self.kw.get('peak_direction_trend_width', 1)
+    def _dials(self, ax, angles, density, theta) -> None:
+        mean = self.kw.get('mean', True)
+        peak = self.kw.get('peak', True)
+        mean_color = self.kw.get('mean_color', 'black')
+        mean_width = self.kw.get('mean_width', 3)
+        peak_color = self.kw.get('peak_color', self.kw.get('color', 'royalblue'))
+        peak_width = self.kw.get('peak_width', 2)
 
-        if show_abs_average:
+        if mean:
             sin_sum = np.sum(np.sin(angles))
             cos_sum = np.sum(np.cos(angles))
 
@@ -299,12 +304,13 @@ class VonmisesPDF:
 
             length = np.interp(prominent_angle, theta, density)
 
-            ax.vlines(prominent_angle, 0, length, color=mean_angle_color, linewidth=mean_angle_width, zorder=7)
+            ax.vlines(prominent_angle, 0, length, color=mean_color, linewidth=mean_width, zorder=7)
         
-        if peak_direction_trend:
+        if peak:
             peak_angle = theta[np.argmax(density)]
 
-            ax.vlines(peak_angle, 0, density[np.argmax(density)], color=peak_direction_trend_color, linewidth=peak_direction_trend_width, zorder=6)
+            ax.vlines(peak_angle, 0, density[np.argmax(density)], color=peak_color, linewidth=peak_width, zorder=6)
+
 
     def _annotate_theta_axis(self, ax, create: bool = False) -> None:
 
@@ -319,7 +325,7 @@ class VonmisesPDF:
             ax.set_xticklabels([])
         
     def _annotate_dens_r_axis(self, ax, rmax) -> None:
-        r_loc = self.kw.get('r_loc', 75)
+        r_loc = self.kw.get('r_loc', 165)
 
         if self.kw.get('label_r', True):
             ax.tick_params(axis="y", labelcolor=self.kw.get('text_color', 'black'))
@@ -381,7 +387,7 @@ class PolarHist:
         if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
             raise ValueError("<bins> must be a positive integer.")
 
-        gap = self.kw.get('gap', 0.1)
+        gap = self.kw.get('gap', 0)
         try:
             gap = float(gap)
         except (TypeError, ValueError):
@@ -389,7 +395,7 @@ class PolarHist:
         if not np.isfinite(gap) or not 0 <= gap < 1:
             raise ValueError("<gap> must be in the range [0, 1).")
 
-        fig, ax = plt.subplots(subplot_kw={"projection": "polar"})
+        fig, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 6)), subplot_kw={"projection": "polar"})
 
         self.bin_edges, self.bin_widths, self.bin_locs, self.bin_counts = get_bins(angles, bins, gap)
         self.angles = angles
@@ -399,8 +405,11 @@ class PolarHist:
         self._polar_hist(data, ax, weights)
         self._annotate_theta_axis(ax)
         self._annotate_hist_r_axis(ax)
+
+        ax.grid(visible=self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'lightgray'))
         ax.set_facecolor(self.kw.get('background', 'white'))
         fig.set_facecolor(self.kw.get('facecolor', 'none'))
+
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
 
@@ -502,11 +511,11 @@ class PolarHist:
                     bottom: float = 0.0, color: Any = None, **kwargs) -> None:
         
         alignment = self.kw.get('alignment', 'edge')
-        outline = self.kw.get('outline', False)
-        outline_color = self.kw.get('outline_color', 'blend in')
-        if outline_color == 'blend in':
+        outline = self.kw.get('outline', True)
+        outline_color = self.kw.get('outline_color', 'background')
+        if outline_color == 'background':
             outline_color = self.kw.get('background', 'white')
-        outline_width = self.kw.get('outline_width', 0)
+        outline_width = self.kw.get('outline_width', 2.5)
 
         ax.bar(
             data,
@@ -626,7 +635,7 @@ class PolarHist:
             ax.set_yticklabels([])
             return
 
-        ax.set_ylim(0, peak * 1.05)
+        ax.set_ylim(0, peak * 1.07)
         ax.set_yticks(np.linspace(0, peak, 6))
         ax.set_yticklabels([])
 
