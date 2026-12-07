@@ -742,4 +742,4 @@ class ReconstructTracks:
         return ax
 
 
-reconstruct = ReconstructTracks().reconstruct
+plot_tracks = ReconstructTracks().reconstruct

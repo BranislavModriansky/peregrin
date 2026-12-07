@@ -1,8 +1,6 @@
 from decimal import Context
 import math
 
-from ..messages import log
-
 
 @staticmethod
 def round_to_sigfigs(x: int | float, sigfigs: int = 5) -> float:
@@ -21,6 +19,7 @@ def round_to_sigfigs(x: int | float, sigfigs: int = 5) -> float:
     float or None
         Rounded value, or None if input is None.
     """
+    from ..messages import log
     try:
         x = float(x)
     except Exception as e:

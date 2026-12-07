@@ -7,13 +7,13 @@ import numpy as np
 import polars as pl
 from typing import Optional, Literal, Any
 
-from ..formatter import GraphFormatter
-from ..painter import paint
+from ...formatter import GraphFormatter
+from ...painter import paint
 
-from ...messages import log
-from ...utils import ensure_polars, is_empty, get_aliases
-from ...data_handling import filter_categories
-from ...data_compute import calc
+from ....messages import log
+from ....utils import ensure_polars, is_empty, get_aliases
+from ....data_handling import filter_categories
+from ....data_compute import calc
 
 import warnings
 
@@ -55,7 +55,20 @@ class TimeSeries:
         self.x_col = self.kw.get('x', 'time_point')
         self.y_col = f'{metric}_{stat}'
         if not all(col in data.columns for col in self._required_cols(band)):
-            data = self._compute_series(data, metric, band)
+
+        data = calc.equate(
+            data, 
+            'timepoints', 
+            subset = metric,
+            grouping_level = self.kw.get('grouping_level', 'highest'),
+            inferative_error = (band == 'sem'),
+            bootstrap_ci = (band == 'ci'),
+            ci_confidence = self.kw.get('ci_confidence', None),
+            bootstrap_resamples = self.kw.get('bootstrap_resamples', 500),
+            bootstrap_ci_method = self.kw.get('bootstrap_ci_method', None),
+            ci_statistic = self.kw.get('ci_statistic', None),
+        )
+            # data = self._compute_series(data, metric, band)
 
         # If nothing could be computed, return an empty figure.
         self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))

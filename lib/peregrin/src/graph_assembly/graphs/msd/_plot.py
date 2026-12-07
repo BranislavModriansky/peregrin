@@ -6,13 +6,15 @@ import numpy as np
 import polars as pl
 from typing import Optional, Literal, Any
 
-from ..formatter import GraphFormatter
-from ..painter import paint
+from ._stats import diffusion_coefficient_label, linear_fit, diffusion_coefficient, band_bounds
 
-from ...messages import log as _log
-from ...utils import ensure_polars, is_empty, get_aliases, round_sigfigs
-from ...data_compute import calc
-from ...data_handling import filter_categories
+from ...formatter import GraphFormatter
+from ...painter import paint
+
+from ....messages import log as _log  # log is recognized as a parameter for the logarithmic scale
+from ....utils import ensure_polars, is_empty, get_aliases, round_to_sigfigs
+from ....data_compute import calc
+from ....data_handling import filter_categories
 
 
 
@@ -86,7 +88,7 @@ class MSD:
 
         self.kw = get_aliases(kw, self.ALIASES)
 
-        self._result = None
+        self._result = {}
         self._figure = None
 
         if is_empty(data):
@@ -95,11 +97,15 @@ class MSD:
         if categories:
             data = filter_categories(data, categories)
 
-        self._result = {}
-
         # ---- compute MSD on call ----------
-        if not all(col in data.columns for col in self._required_cols(band)):
-            data = self._compute_msd(data, band)
+        required_cols = self._required_cols(band)
+        data = calc.equate(
+            data, 
+            'timelags', 
+            subset=required_cols,
+            inferential_error = (band == 'sem'),
+            bootstrap_ci = (band == 'ci')
+        )
 
         # If nothing could be computed, return an empty figure.
         self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
@@ -138,7 +144,7 @@ class MSD:
             color = color_map.get(group_stamp)
 
             # ---- error band ------------------------------------------
-            band_bottom, band_top = self._band_bounds(gdata, y_data, band)
+            band_bottom, band_top = band_bounds(gdata, y_data, band)
             if band_bottom is not None:
                 mask = np.isfinite(band_bottom) & np.isfinite(band_top)
                 if np.any(mask):
@@ -183,7 +189,7 @@ class MSD:
                 else:
                     weights = None
 
-                self._linear_fit(ax, x_data, y_data, weights, line_color, idx, group_label)
+                self._add_line_fit(ax, x_data, y_data, weights, line_color, idx, group_label)
 
         self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
         self._style_axes(ax)
@@ -194,28 +200,9 @@ class MSD:
     # Computation
     # ------------
 
-    def _compute_msd(self, data: pl.DataFrame, band: str | None) -> pl.DataFrame:
-        """ Compute MSD (+ requested error statistics) from spot data via calc. """
-        return calc.timelags(
-            data,
-            subset = ['MSD', 'tracks_contributing'],
-            grouping_level = self.kw.get('grouping_level', 'highest'),
-            inferative_error = (band == 'sem'),
-            bootstrap_ci = (band == 'ci'),
-            ci_confidence = self.kw.get('ci_confidence', None),
-            bootstrap_resamples = self.kw.get('bootstrap_resamples', 500),
-            bootstrap_ci_method = self.kw.get('bootstrap_ci_method', None),
-            ci_statistic = self.kw.get('ci_statistic', None),
-        )
-
-    def _required_cols(self, band: str | None) -> list[str]:
+    def _required_cols(self, band: Optional[str] = None) -> list[str]:
         """Columns the plot needs; recompute via calc if any are missing."""
-        required = ['MSD', 'tracks_contributing']
-
-        self._ci_confidence = calc.ci_confidence
-        if self._ci_confidence <= 1:
-            self._ci_confidence = self._ci_confidence * 100
-        self._ci_confidence = int(round(self._ci_confidence))
+        required = ['MSD', self.kw.get('weights', 'tracks_contributing')]
 
         match band:
             case 'sd':
@@ -223,7 +210,8 @@ class MSD:
             case 'sem':
                 required += ['MSD_sem']
             case 'ci':
-                required += [f'MSD_ci{self._ci_confidence}_low', f'MSD_ci{self._ci_confidence}_high']
+                ci_lvl = calc.get_ci_confidence(fmt='fraction')
+                required += [f'MSD_ci{ci_lvl}_low', f'MSD_ci{ci_lvl}_high']
             case 'min-max':
                 required += ['MSD_min', 'MSD_max']
             case _:
@@ -240,32 +228,7 @@ class MSD:
         colors = paint(data, color_by = group_keys, color = self.kw.get('color', 'default'))
         return colors
 
-
-    def _band_bounds(self, gdata: pl.DataFrame, y_data: np.ndarray, band: str | None):
-        """ Return (bottom, top) arrays for the error band, or (None, None). """
-        match band:
-            case None:
-                return None, None
-            case 'sd':
-                err = gdata['MSD_sd'].to_numpy().astype(float) / 2.0
-                return np.maximum(y_data - err, 0.0), y_data + err
-            case 'sem':
-                err = gdata['MSD_sem'].to_numpy().astype(float)
-                return np.maximum(y_data - err, 0.0), y_data + err
-            case 'min-max':
-                min = gdata['MSD_min'].to_numpy().astype(float)
-                max = gdata['MSD_max'].to_numpy().astype(float)
-                return np.maximum(min, 0.0), max
-            case 'ci':
-                low  = gdata[f'MSD_ci{self._ci_confidence}_low'].to_numpy().astype(float)
-                high = gdata[f'MSD_ci{self._ci_confidence}_high'].to_numpy().astype(float)
-                return np.maximum(low, 0.0), high
-            case _:
-                _log(f"<band> parameter '{band}' was not recognized -> ignoring error band. <band> must be one of 'sd', 'sem', 'min-max', 'ci', or None.",
-                     class_='ValueWarning')
-                return None, None
     
-            
     # Styling
     # --------
 
@@ -430,47 +393,30 @@ class MSD:
     # Linear fit
     # -----------
 
-    def _linear_fit(self, ax: plt.Axes, x_data: np.ndarray, y_data: np.ndarray, weights: Optional[np.ndarray],
-                        color: Any, idx: int, label: str) -> None:
-        
-        weights = weights / np.max(weights) if weights is not None else np.ones(y_data.size)
+    def _add_line_fit(self, ax, x_data, y_data, weights, line_color, idx, group_label):
 
-        slope, intercept, lxv, _ = self._linear_model(x_data, y_data, weights)
-
-        if lxv.size < 2:
-            _log(f"Insufficient number of time lags in the data for group '{label}': {lxv.size}. Need at least 2.", class_='InsufficientDataError')
-            return
-
-        D = self.diffusion_coefficient(slope, self.spatial_dimensions)
-
-        x_fit = np.logspace(lxv.min(), lxv.max(), 200)
-        y_fit = (10.0 ** intercept) * (x_fit ** slope)
+        slope, intercept, D, x_fit, y_fit = linear_fit(x_data, y_data, weights, label = group_label)
 
         fit_line = ax.plot(
             x_fit, y_fit, 
             linestyle = self.kw.get('fit_line_style', '-.'), 
             linewidth = self.kw.get('fit_line_width', 1.5), 
             alpha     = self.kw.get('fit_alpha', 1),
-            color     = color,
+            color     = line_color,
             zorder    = 7, 
         )[0]
         fit_line.set_gid(f'pg:msd-category-{idx}-fit')
 
-        sig_figs = self.kw.get('round_result', 4)
-        self._result[label] = {
-            'slope': round_sigfigs(slope, sig_figs),
-            'intercept': round_sigfigs(intercept, sig_figs),
-            'diffusion_coefficient': round_sigfigs(D, sig_figs)
+        sig_figs = self.kw.get('roundresult', 4)
+        self._result[group_label] = {
+            'slope': round_to_sigfigs(slope, sig_figs),
+            'intercept': round_to_sigfigs(intercept, sig_figs),
+            'diffusion_coefficient': round_to_sigfigs(D, sig_figs)
         }
 
         if self.kw.get('diffusion_coefficient', True):
-            self._annotate_fit(ax, idx, color, self._format_D_label(D, slope))
+            self._annotate_fit(ax, idx, line_color, diffusion_coefficient_label(D))
 
-
-    @staticmethod
-    def diffusion_coefficient(slope: float, spatial_dimensions: int) -> float:
-        """Diffusion coefficient D̃ = 10^slope / (2·spatial_dimensions) from the log-log slope."""
-        return (10.0 ** slope) / (2.0 * spatial_dimensions)
 
     @property
     def result(self) -> dict:
@@ -479,46 +425,6 @@ class MSD:
     @property
     def figure(self) -> plt.Figure:
         return self._figure
-
-
-    def _linear_model(self, x_data: np.ndarray, y_data: np.ndarray, weights: np.ndarray) -> tuple[float, float, np.ndarray, np.ndarray]:
-        """ Return the slope (a) and intercept (b) of the log-log linear fit, along with the log-transformed x and y data.
-
-        Non-finite and non-positive points are dropped jointly across both
-        arrays so that each retained log-log point comes from a matching
-        ``(t, MSD)`` pair.
-
-        Returns:
-            a (float): Slope of the log-log linear fit.
-            b (float): Intercept of the log-log linear fit.
-            lxv (np.ndarray): Log-transformed x data.
-            lyv (np.ndarray): Log-transformed y data.
-        """
-        mask = (
-            np.isfinite(x_data) & np.isfinite(y_data)
-            & (x_data > 0) & (y_data > 0)
-        )
-        xv, yv = x_data[mask], y_data[mask]
-
-        if xv.size < 2:
-            return 0.0, 0.0, np.array([]), np.array([])
-
-        lxv, lyv = np.log10(xv), np.log10(yv)
-        slope, intercept = np.polyfit(lxv, lyv, 1, w=weights)
-        return slope, intercept, lxv, lyv
-
-
-    # Fit helpers
-    # ------------
-
-    @property
-    def spatial_dimensions(self) -> int:
-        """ Spatial dimensionality used in the the diffusion coefficient calculation. """
-        return 2
-        
-
-    def _format_D_label(self, D: float, alpha: float) -> str:
-        return rf"$\tilde{{D}}$ = {D:.3g}"
 
 
     def _annotate_fit(self, ax: plt.Axes, idx: int, color: Any, text: str) -> None:
@@ -616,4 +522,4 @@ def turn_angles(
 
 
 
-msd = MSD().msd
+plot_msd = MSD().msd

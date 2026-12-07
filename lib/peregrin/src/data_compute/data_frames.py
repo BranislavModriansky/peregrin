@@ -1,16 +1,14 @@
 from __future__ import annotations
 import os
-
-import dataclasses
 import traceback
 import numpy as np
 import polars as pl
+
 from polars.exceptions import ComputeError
+from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from scipy import stats
-from scipy.spatial import ConvexHull
-from scipy.spatial.distance import pdist, cdist
+from scipy.spatial.distance import cdist
 from typing import Any, Callable, Literal, Optional, Dict, List
 
 from ..messages import log
@@ -19,7 +17,6 @@ from ..utils import ensure_polars
 
 
 _empty_data_message = "Input DataFrame is empty. No computations performed."
-
 
 
 def pl_expr_sem(col: str) -> pl.Expr:
@@ -79,7 +76,7 @@ class StatSettings:
 
     def ci_label(self, hide_ci_statistic: bool = False) -> str:
         """ Convert confidence level to a string percentage value for naming columns. """
-        cl = int(round(self.ci_confidence * 100)) if self.ci_confidence <= 1 else int(round(self.ci_confidence))
+        cl = int(round(self.ci_confidence, 2)) if self.ci_confidence > 1 else int(round(self.ci_confidence * 100, 2))
         stat = self.ci_statistic.__name__ if hasattr(self.ci_statistic, '__name__') else str(self.ci_statistic)
         return f'{stat}_ci{cl}' if not hide_ci_statistic else f'ci{cl}'
 
@@ -333,19 +330,16 @@ class Calc:
         'timepoints': {
             'categorical': ['grouping_level'],
             'continuous': [
-                'time_point', 'frame', 'tracks_contributing',
-                'cum_track_length', 'cum_track_displacement',
-                'cum_directionality', 'cum_speed_mean',
-                'instantaneous_speed_mean', 'cum_mean_straight_line_speed',
-                'cum_forward_progression_linearity',
-                'cum_sum_directional_change', 'cum_mean_directional_change',
+                'cum_track_length_', 'cum_track_displacement_', 'cum_greatest_distance_', 'cum_straightness_', 
+                'cum_directionality_', 'instantaneous_speed_', 'cum_speed_', 'cum_mean_straight_line_speed_', 
+                'cum_forward_progression_linearity_', 'cum_sum_directional_change_', 'cum_mean_directional_change_', 
+                'cum_direction_mean_', 'instantaneous_direction_'
             ]
         },
         'timelags': {
             'categorical': ['grouping_level'],
             'continuous': [
-                'time_lag', 'frame_lag',
-                'MSD', 'MSD_min', 'MSD_max', 'MSD_sd', 
+                'time_lag', 'frame_lag', 'MSD', 'MSD_', 
                 'tracks_contributing', 'position_pairs_contributing', 
                 'directional_change_mean', 'directional_change_var',
             ]
@@ -447,7 +441,7 @@ class Calc:
             ci_statistic        = self._validate_ci_statistic(configure('ci_statistic'))
         )
 
-    def columns(self, which: str, dtype: Optional[Literal['categorical', 'continuous']] = None, df: Optional[pl.DataFrame] = None) -> list[str]:
+    def columns(self, which: str, dtype: Optional[Literal['categorical', 'continuous']] = None) -> list[str]:
         """
         Get columns for a given data frame from (`'spots'`, `'tracks'`, `'timepoints'`, `'timelags'`), 
         optionally filtered by a specific type (`'categorical'` or `'continuous'`).
@@ -472,11 +466,8 @@ class Calc:
         columns = self.DEFAULT_CATEGORIES
 
         if which.lower() in ('timepoints', 'timelags'):
-            pop = ['track_id', 'track_uid']
-            if df is not None and 'grouping_level' in df.columns:
-                pop += [col for col in columns if col in df['grouping_level'].unique()]
-            columns = [col for col in columns if col not in pop]
-
+            columns = [col for col in columns if col not in ('track_id', 'track_uid')]
+                    
         columns = columns + df_columns['categorical']
         if dtype is None:
             return columns + df_columns['continuous']
@@ -720,11 +711,10 @@ class Calc:
 
         subset : list[str], optional
             List of metric names that are to be computed. If None, all available metrics are computed. 
-            Valid base metric names: `'cum_track_length'`, `'cum_track_displacement'`, `'cum_directionality'`, 
-            `'cum_speed_mean'`, `'instantaneous_speed_mean'`, `'cum_mean_straight_line_speed'`, 
-            `'cum_forward_progression_linearity'`, `'cum_sum_directional_change'`, 
-            `'cum_mean_directional_change'`, `'tracks_contributing'`, 
-            `'instantaneous_direction'`, `'cum_direction'`.
+            Valid base metric names: `'cum_track_length'`, `'cum_track_displacement'`, `'cum_greatest_distance'`,
+            `'cum_straightness'`, `'cum_directionality'`, `'instantaneous_speed'`, `'cum_speed_mean'`, 
+            `'cum_mean_straight_line_speed'`, `'cum_forward_progression_linearity'`, `'cum_sum_directional_change'`, 
+            `'cum_mean_directional_change'`, `'cum_direction_mean'`, `'instantaneous_direction'`, `'tracks_contributing'`
             
             Each passed metric expands into its descriptive statistics: `*_min`, `*_max`, `*_mean`, `*_median`, `*_sd`,
             and optionally inferential error: `*_sem`, or confidence intervals: `*_ci<level>_low`, `*_ci<level>_high`.
@@ -761,15 +751,20 @@ class Calc:
             - `frame`: Frame number of the observation.
 
             followed by the descriptive (and, if enabled, error) statistics for the metrics
-            - `cum_track_length`: Cumulative track length up to the current time point.
-            - `cum_track_displacement`: Cumulative track displacement up to the current time point.
-            - `cum_directionality`: Cumulative straightness ratio up to the current time point.
-            - `cum_speed_mean`: Cumulative mean speed up to the current time point.
-            - `instantaneous_speed_mean`: Instantaneous speed at the current time point.
-            - `cum_mean_straight_line_speed`: Cumulative mean straight line speed up to the current time point.
-            - `cum_forward_progression_linearity`: Cumulative forward progression linearity up to the current time point.
-            - `cum_sum_directional_change`: Cumulative sum of directional changes up to the current time point.
-            - `cum_mean_directional_change`: Cumulative mean of directional changes up to the current time point.
+            - `cum_track_length_*`: Cumulative track length up to the current time point.
+            - `cum_track_displacement_*`: Cumulative track displacement up to the current time point.
+            - `cum_greatest_distance_*`: Cumulative greatest distance up to the current time point.
+            - `cum_straightness_*`: Cumulative straightness up to the current time point.
+            - `cum_directionality_*`: Cumulative straightness ratio up to the current time point.
+            - `instantaneous_speed_*`: Instantaneous speed at the current time point.
+            - `cum_speed_*`: Cumulative mean speed up to the current time point.
+            - `cum_mean_straight_line_speed_*`: Cumulative mean straight line speed up to the current time point.
+            - `cum_forward_progression_linearity_*`: Cumulative forward progression linearity up to the current time point.
+            - `cum_sum_directional_change_*`: Cumulative sum of directional changes up to the current time point.
+            - `cum_mean_directional_change_*`: Cumulative mean of directional changes up to the current time point.
+            - `cum_direction_mean_*`: Cumulative mean of directional changes up to the current time point.
+            - `instantaneous_direction_*`: Instantaneous direction at the current time point.
+            - `tracks_contributing`: Number of tracks contributing to the observation at the current time point.
         """
         if is_empty(df):
             log(_empty_data_message, class_='EmptyDataError')
@@ -1057,7 +1052,7 @@ class Calc:
                 out='MSD',
                 hide_ci_statistic=True,
             )
-            level_settings = dataclasses.replace(stat_settings, bootstrap_ci=False)
+            level_settings = replace(stat_settings, bootstrap_ci=False)
             
         def _compute_level(level: int, grouping_cols: list[str]) -> pl.DataFrame:
             """ Aggregate the shared pair tables for a single grouping level. """
@@ -1136,7 +1131,7 @@ class Calc:
         return out
 
 
-    def equate(self, df: pl.DataFrame, to: str, columns: Optional[str | list[str]] = None, **kw) -> pl.DataFrame:
+    def equate(self, df: pl.DataFrame, to: str, subset: Optional[str | list[str]] = None, **kw) -> pl.DataFrame:
         """
         Equate the specified columns in the DataFrame to the target type.
 
@@ -1146,35 +1141,56 @@ class Calc:
             pl.DataFrame that is to be equated.
         to : str
             Target data frame type to equate to. Options are `'tracks'`, `'timepoints'`, `'timelags'`.
-        columns : str | list[str], optional
+        subset : str | list[str], optional
             List of columns to check if present. If None, all columns of the target data frame are checked.
-        **kw
-            Additional keyword arguments passed to the corresponding computer method.
+        
+            *Additional keyword arguments:*
+
+        grouping_level : Any
+            Grouping level to be used when equating the DataFrame.
+        inferential_error : bool, optional
+            Whether to compute inferential error (SEM).
+        bootstrap_ci : bool, optional
+            Whether to compute bootstrap confidence intervals..
+        ci_confidence : float, optional
+            Confidence level for the confidence interval.
+        bootstrap_resamples : int, optional
+            Number of bootstrap resamples.
+        bootstrap_ci_method : str, optional
+            Method for bootstrap confidence intervals.
+        ci_statistic : str, optional
+            Statistic to use for confidence intervals.
 
         Returns
         -------
         pl.DataFrame
             DataFrame with the specified columns equated to the target type.
         """
-        if isinstance(columns, str):
-            columns = [columns]
+        if isinstance(subset, str):
+            subset = [subset]
 
         match to: 
             case 'timelags':
-                if columns is None:
-                    columns = self.columns('timelags')
-                if any(col for col in columns if col not in df.columns):
-                    df = self.timelags(df, subset=columns, **kw)
+                if subset is None:
+                    subset = self.columns('timelags')
+                else: 
+                    if 'grouping_level' not in subset: 
+                        subset.append('grouping_level')
+                if any(col for col in subset if col not in df.columns):
+                    df = self.timelags(df, subset=subset, **kw)
             case 'timepoints':
-                if columns is None:
-                    columns = self.columns('timepoints')
-                if any(col for col in columns if col not in df.columns):
-                    df = self.timepoints(df, subset=columns, **kw)
+                if subset is None:
+                    subset = self.columns('timepoints')
+                else: 
+                    if 'grouping_level' not in subset: 
+                        subset.append('grouping_level')
+                if any(col for col in subset if col not in df.columns):
+                    df = self.timepoints(df, subset=subset, **kw)
             case 'tracks':
-                if columns is None:
-                    columns = self.columns('tracks')
-                if any(col for col in columns if col not in df.columns):
-                    df = self.tracks(df, subset=columns, **kw)
+                if subset is None:
+                    subset = self.columns('tracks')
+                if any(col for col in subset if col not in df.columns):
+                    df = self.tracks(df, subset=subset, **kw)
             case _:
                 log(f"Unrecognized <to> target values: {to}", class_='ValueError')
 
@@ -1326,20 +1342,34 @@ class Calc:
     # Metrics registry builders
     # --------------------------
 
-    def _distribution_metric(self, src: str, out: str) -> Callable[[dict], Dict[str, Any]]:
+    def _metric_stats(self, src: str, out: str = None, *, circ: bool = False) -> Callable[[dict], Dict[str, Any]]:
         """
-        Builder for a distribution-like metric `out` computed from column `src`.
+        Get a distribution statistics calculator for the given linear or circular metrics.
 
-        Always emits the descriptive statistics (cheap, single-pass polars
-        aggregations): `_min`, `_max`, `_mean`, `_median`, `_sd`.
+        Emits descriptive statistics for the given column using applicable polars aggregations: 
+        `_min`, `_max`, `_mean`, `_median`, `_sd`, `_var`, `_sem`, `_ciXX_low`, `_ciXX_high` - 
+        depending on the statistical settings in the given context, see :class:`StatSettings` for details.
 
-        Depending on the per-call options (`ctx['stat_settings']`):
-          - `_sem` when `inferential_error` is enabled,
-          - bootstrap `_ciXX_low` / `_ciXX_high` when `bootstrap_ci` is enabled.
+        Parameters
+        ----------
+        src : str
+            The name of the source column to compute statistics for.
+        out : str, optional
+            The prefix for the output columns. If not provided, defaults to `src`.
+        circ : bool, optional
+            Whether to compute circular statistics. Defaults to False.
+
+        Returns
+        -------
+        Callable[[dict], Dict[str, Any]]
+            A function that takes a context dictionary and returns a dictionary of Polars expressions for the requested statistics.
         """
-        def _build(ctx: dict) -> Dict[str, Any]:
+        if out is None:
+            out = src
+        
+        def _linear_stats_calculator(ctx: dict) -> Dict[str, Any]:
             stat_settings: StatSettings = ctx['stat_settings']
-            cols: Dict[str, Any] = {
+            cols = {
                 f'{out}_min':    pl.col(src).min(),
                 f'{out}_max':    pl.col(src).max(),
                 f'{out}_mean':   pl.col(src).mean(),
@@ -1351,7 +1381,15 @@ class Calc:
             if stat_settings.bootstrap_ci:
                 cols[f'{out}_ci'] = self._bootstrap_ci_post(ctx, src=src, out=out)
             return cols
-        return _build
+        
+        def _circular_stats_calculator(ctx: dict) -> Dict[str, Any]:
+            return {
+                f'{out}_mean': pl_expr_circ_mean(src),
+                f'{out}_var': pl_expr_circ_var(src),
+            }
+
+        return _circular_stats_calculator if circ else _linear_stats_calculator
+
 
     def _bootstrap_ci_post(
         self,
@@ -1512,30 +1550,29 @@ class Calc:
         reg = MetricRegistry()
 
         # metric name (user-facing) -> source column it is computed from
-        metrics = {
-            'cum_track_length':                  'cum_track_length',
-            'cum_track_displacement':            'cum_track_displacement',
-            'cum_greatest_distance':             'cum_greatest_distance',
-            'cum_straightness':                  'cum_straightness',
-            'cum_directionality':                'cum_directionality',
-            'cum_speed_mean':                    'cum_speed_mean',
-            'distance':                          'distance',
-            'cum_mean_straight_line_speed':      'cum_mean_straight_line_speed',
-            'cum_forward_progression_linearity': 'cum_forward_progression_linearity',
-            'cum_sum_directional_change':        'cum_sum_directional_change',
-            'cum_mean_directional_change':       'cum_mean_directional_change',
-            'instantaneous_speed':               'instantaneous_speed',
+        linear_metrics = [
+            'cum_track_length',
+            'cum_track_displacement',
+            'cum_greatest_distance',
+            'cum_straightness',
+            'cum_directionality',
+            'instantaneous_speed',
+            'cum_speed_mean',
+            'cum_mean_straight_line_speed',
+            'cum_forward_progression_linearity',
+            'cum_sum_directional_change',
+            'cum_mean_directional_change'
+        ]
+        circular_metrics = {
+            'cum_direction_mean': 'cum_direction_mean',
+            'instantaneous_direction': 'direction'
         }
-        for metric, src in metrics.items():
-            reg.add(metric, self._distribution_metric(src, metric))
+        for metric in linear_metrics:
+            reg.add(metric, self._metric_stats(metric))
+        for metric, src in circular_metrics.items():
+            reg.add(metric, self._metric_stats(src, metric, circ=True))
 
         reg.add_column('tracks_contributing', lambda ctx: pl.col('track_uid').n_unique().cast(pl.Int64))
-
-        reg.add_column('instantaneous_direction_mean', lambda ctx: pl_expr_circ_mean('direction'))
-        reg.add_column('instantaneous_direction_var',  lambda ctx: pl_expr_circ_var('direction'))
-
-        reg.add_column('cum_direction_mean', lambda ctx: pl_expr_circ_mean('cum_direction_mean'))
-        reg.add_column('cum_direction_var',  lambda ctx: pl_expr_circ_var('cum_direction_mean'))
 
         return reg
     
@@ -1732,6 +1769,29 @@ class Calc:
         return cat_group_cols
 
 
+    def get_ci_confidence(self, fmt: Literal['fraction', 'percent'] = 'percent', **kw):
+        ci_lvl = kw.get('ci_confidence', self.ci_confidence)
+        decimals = kw.get('decimals', 2)
+        if fmt == 'percent':
+            return round(ci_lvl, decimals) if ci_lvl >  1 else round(ci_lvl * 100, decimals)
+        else:
+            return round(ci_lvl, decimals) if ci_lvl <= 1 else round(ci_lvl / 100, decimals)
+
+    def get_ci_statistic(self, fmt: Literal['callable', 'str'] = 'str', **kw):
+        ci_stat = kw.get('ci_statistic', self.ci_statistic)
+        if fmt == 'str':
+            return ci_stat.__name__ if callable(ci_stat) else str(ci_stat)
+        elif fmt == 'callable':
+            if callable(ci_stat):
+                return ci_stat
+            try:
+                np_func = getattr(np, str(ci_stat), None)
+                if callable(np_func):
+                    return np_func
+            except Exception:
+                log(f"Cannot convert <ci_statistic> to a callable.", class_='ValueError')
+
+
     def ci(self, a, **kw) -> tuple[float, float] | object:
         """
         Confidence interval via bootstrap. 
@@ -1776,42 +1836,44 @@ class Calc:
             log("Not enough finite data points to compute confidence interval.", class_='DataError')  # TODO: Improve this exception
             return (np.nan, np.nan)
 
-        cl = kw.get('ci_confidence', self.ci_confidence)
-        if cl > 1:
-            cl = cl / 100.0
+        ci_lvl    = kw.get('ci_confidence', self.ci_confidence)
+        ci_stat   = kw.get('ci_statistic', self.ci_statistic)
+        resamples = kw.get('bootstrap_resamples', self.bootstrap_resamples)
+        method    = kw.get('bootstrap_ci_method', self.bootstrap_ci_method)
 
-        ci_statistic = kw.get('ci_statistic', self.ci_statistic)
-        bootstrap_resamples = kw.get('bootstrap_resamples', self.bootstrap_resamples)
-        ci_method = kw.get('bootstrap_ci_method', self.bootstrap_ci_method)
+        if ci_lvl > 1:
+            ci_lvl = self.get_ci_confidence(fmt='fraction', ci_confidence=ci_lvl)
+        if not callable(ci_stat):
+            ci_stat = self.get_ci_statistic(fmt='callable', ci_statistic=ci_stat)
 
-        if ci_statistic is np.mean and ci_method.lower() in ('bca', 'percentile', 'basic'):
-            self._ci_method_used = ci_method
+        if  ci_stat is np.mean and method.lower() in ('bca', 'percentile', 'basic'):
+            self._ci_method_used = method
             return self._bootstrap_mean_ci(
-                a, confidence=cl, n_resamples=bootstrap_resamples, method=ci_method, seed=seed
+                a, confidence=ci_lvl, n_resamples=resamples, method=method, seed=seed
             )
 
         # Bound memory of scipy's vectorised resampling (and BCa jackknife): O(batch * n).
-        batch = max(1, min(bootstrap_resamples, (1 << 22) // a.size))
+        batch = max(1, min(resamples, (1 << 22) // a.size))
 
         try:
             result = stats.bootstrap(
                 (a,),
-                statistic=ci_statistic,
-                n_resamples=bootstrap_resamples,
-                confidence_level=cl,
-                method=ci_method,
+                statistic=ci_stat,
+                n_resamples=resamples,
+                confidence_level=ci_lvl,
+                method=method,
                 batch=batch,
                 random_state=seed
             )
-            self._ci_method_used = ci_method
+            self._ci_method_used = method
 
         except Exception:
             try:
                 result = stats.bootstrap(
                     (a,),
-                    statistic=ci_statistic,
-                    n_resamples=bootstrap_resamples,
-                    confidence_level=cl,
+                    statistic=ci_stat,
+                    n_resamples=resamples,
+                    confidence_level=ci_lvl,
                     method='percentile',
                     batch=batch,
                     random_state=seed
@@ -1819,14 +1881,14 @@ class Calc:
                 self._ci_method_used = 'percentile'
 
             except Exception as e:
-                log(f"Bootstrap confidence interval computation failed for both '{ci_method}' and fallback 'percentile' methods: {e}.",
+                log(f"Bootstrap confidence interval computation failed for both '{method}' and fallback 'percentile' methods: {e}.",
                     f"Traceback:\n{traceback.format_exc()}",
                     class_='FailedWarning')
                 return (np.nan, np.nan)
 
-        if self._ci_method_used != ci_method:
-            log(f"Requested method ('{ci_method}') cannot be used; falling back to '{self._ci_method_used}'.",
-                class_='FailedWarning')
+        if self._ci_method_used != method:
+            log(f"Requested method ('{method}') cannot be used; falling back to '{self._ci_method_used}'.",
+                class_='ComputationWarning')
             pass
 
         if kw.get('full_result', False):
@@ -1975,14 +2037,14 @@ class Calc:
 
         # Dense group id per level, for strata and for observations
         level_groups: List[pl.DataFrame] = []
-        strata_gid = np.empty((L, S), dtype=np.int64)
+        strata_group_id = np.empty((L, S), dtype=np.int64)
         for l in range(L):
             gcols = [f'_g{l}', 'frame_lag']
             groups = (
                 strata.select(gcols).unique(maintain_order=True)
-                      .with_row_index('_gid').with_columns(pl.col('_gid').cast(pl.Int64))
+                      .with_row_index('_group_id').with_columns(pl.col('_group_id').cast(pl.Int64))
             )
-            strata_gid[l] = strata.select(gcols).join(groups, on=gcols, how='left')['_gid'].to_numpy()
+            strata_group_id[l] = strata.select(gcols).join(groups, on=gcols, how='left')['_group_id'].to_numpy()
             level_groups.append(groups.rename({f'_g{l}': '_gcode'}))
 
         # Observations sorted by stratum -> contiguous slices
@@ -1999,7 +2061,7 @@ class Calc:
         for l in range(L):
             m = np.empty((S, B), dtype=np.int64)
             for gid in range(level_groups[l].height):
-                members = np.flatnonzero(strata_gid[l] == gid)
+                members = np.flatnonzero(strata_group_id[l] == gid)
                 N = int(n_s[members].sum())
                 if members.size == 1:
                     m[members[0]] = N
@@ -2052,18 +2114,18 @@ class Calc:
             n_groups = level_groups[l].height
             sums = np.zeros((n_groups, B), dtype=np.float64)
             for s in range(S):
-                sums[strata_gid[l][s]] += partials[s][l]
+                sums[strata_group_id[l][s]] += partials[s][l]
 
             moments = (
-                pl.DataFrame({'_gid': strata_gid[l][s_arr], 'x': values})
-                  .group_by('_gid')
+                pl.DataFrame({'_group_id': strata_group_id[l][s_arr], 'x': values})
+                  .group_by('_group_id')
                   .agg(
                       pl.len().alias('n'),
                       pl.col('x').mean().alias('theta'),
                       (pl.col('x') - pl.col('x').mean()).pow(2).sum().alias('m2'),
                       (pl.col('x') - pl.col('x').mean()).pow(3).sum().alias('m3'),
                   )
-                  .sort('_gid')
+                  .sort('_group_id')
             )
             n_g   = moments['n'].to_numpy()
             theta = moments['theta'].to_numpy()
@@ -2084,7 +2146,7 @@ class Calc:
                 level_groups[l].with_columns(
                     pl.Series(col_lo, lows, dtype=pl.Float64),
                     pl.Series(col_hi, highs, dtype=pl.Float64),
-                ).drop('_gid')
+                ).drop('_group_id')
             )
         return tables
 

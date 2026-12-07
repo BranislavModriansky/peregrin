@@ -100,11 +100,9 @@ class ColorGenerator:
         r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
         re.IGNORECASE)
 
-    def __init__(self): ...
-
-
+    @classmethod
     def random_color(
-        self, 
+        cls, 
         n: Optional[int] = 1,
         *, 
         code: str = "hex", 
@@ -116,11 +114,12 @@ class ColorGenerator:
             log("n must be a positive integer.", fmt="error", class_='ColorGeneratorError')
         rng = np.random.default_rng(kw.get("seed", 42))
         rgb = rng.integers(0, 256, size=(n, 3), dtype=np.uint8)
-        return self._color_value(rgb, code=code, a=a)
+        return cls._color_value(rgb, code=code, a=a)
 
 
+    @classmethod
     def random_grey(
-        self, 
+        cls, 
         n: Optional[int] = 1,
         *, 
         code: str = "hex",
@@ -133,10 +132,11 @@ class ColorGenerator:
         rng = np.random.default_rng(kw.get("seed", 42))
         grey = rng.integers(0, 240, size=(n, 1), dtype=np.uint8)
         rgb = np.repeat(grey, 3, axis=1)
-        return self._color_value(rgb, code=code, a=a)
+        return cls._color_value(rgb, code=code, a=a)
 
+    @classmethod
     def _color_value(
-        self, 
+        cls, 
         rgb: np.ndarray, 
         *, 
         code: str = "hex",
@@ -151,7 +151,7 @@ class ColorGenerator:
             case "hex":
                 alpha_hex = np.full((rgb.shape[0], 1), round(alpha * 255), dtype=np.uint8)
                 rgba = np.hstack((rgb, alpha_hex))
-                parts = self._HEX[rgba]
+                parts = cls._HEX[rgba]
                 out = np.char.add("#", parts[:, 0])
                 out = np.char.add(out, parts[:, 1])
                 out = np.char.add(out, parts[:, 2])
@@ -165,7 +165,8 @@ class ColorGenerator:
                 log(f"Unsupported color code '{code}'. Use one of: 'hex', 'rgb', 'rgba'.", fmt="error", class_='InvalidParameterValueError')
                 return np.array([], dtype=object)
 
-    def is_color_code(self, value, ignore_errors=False):
+    @classmethod
+    def is_color_code(cls, value, ignore_errors=False):
         if not isinstance(value, str):
             return False
         s = value.strip()
@@ -182,7 +183,7 @@ class ColorGenerator:
                 return 0.0 <= float(alpha[:-1]) <= 100.0
             return 0.0 <= float(alpha) <= 1.0
 
-        match = self.RGB_PATTERN.match(s)
+        match = cls.RGB_PATTERN.match(s)
         if match:
             if all(_channel_in_range(c) for c in match.groups()):
                 return True
@@ -192,7 +193,7 @@ class ColorGenerator:
                     fmt="error", class_='InvalidColorRangeError')
             return False
 
-        match = self.RGBA_PATTERN.match(s)
+        match = cls.RGBA_PATTERN.match(s)
         if match:
             *channels, alpha = match.groups()
             if all(_channel_in_range(c) for c in channels) and _alpha_in_range(alpha):
@@ -205,8 +206,6 @@ class ColorGenerator:
         return False
 
 class Cmaps:
-
-    def __init__(self): ...
 
     @classmethod
     def retrieve_palette(cls, palette: Optional[str | Iterable[tuple | list]] = "peregrin_ql", categories: tuple | list = None) -> dict:
@@ -610,11 +609,9 @@ class Cbar:
 
 class Painter:
 
-    def __init__(self):
-        pass
-
+    @classmethod
     def paint(
-        self,
+        cls,
         data: pl.DataFrame,
         *,
         color_by: Optional[str | tuple[str, Literal['categorical', 'numeric']] | list[str]] = None,
@@ -649,9 +646,9 @@ class Painter:
         data = ensure_polars(data)
 
         if color_by is not None:
-            return self._color_by(data, color_by, color, **kw)
+            return cls._color_by(data, color_by, color, **kw)
         elif color in ('random', 'random greys'):
-            return self._color(data, color, **kw)
+            return cls._color(data, color, **kw)
         elif (color in list(mcolors.CSS4_COLORS.keys()) or 
               color in list(mcolors.BASE_COLORS.keys()) or
               color in list(mcolors.TABLEAU_COLORS.keys()) or
@@ -663,9 +660,9 @@ class Painter:
                 fmt="error", class_='InvalidParameterValueError')
  
 
-
+    @classmethod
     def _color_by(
-        self, 
+        cls, 
         data: pl.DataFrame,
         color_by: str | tuple[str, Literal['categorical', 'numeric']] | list[str],
         color: Any = 'default',
@@ -691,12 +688,12 @@ class Painter:
         get_dtype = kw.get('get_dtype', False)
         if datatype == 'categorical' or dtype in (pl.Categorical, pl.Enum, pl.Utf8, pl.Boolean):
             if get_dtype:
-                return 'categorical', self._categorical_colors(data, color_by, color, **kw)
-            return self._categorical_colors(data, color_by, color, **kw)
+                return 'categorical', cls._categorical_colors(data, color_by, color, **kw)
+            return cls._categorical_colors(data, color_by, color, **kw)
         elif datatype == 'numeric' or dtype.is_numeric():
             if get_dtype:
-                return 'numeric', self._numeric_colors(data, color_by, color, **kw)
-            return self._numeric_colors(data, color_by, color, **kw)
+                return 'numeric', cls._numeric_colors(data, color_by, color, **kw)
+            return cls._numeric_colors(data, color_by, color, **kw)
         else:
             log(f"Invalid color_by value: '{color_by}'. Must be a column name in",
                 "spot_data with categorical or numeric data or a tuple where the",
@@ -704,8 +701,9 @@ class Painter:
                 fmt='error', class_='InvalidParameterValueError')
 
 
+    @classmethod
     def _color(
-        self,
+        cls,
         data: pl.DataFrame,
         color: Literal['random', 'random greys'] = 'random',
         **kw
@@ -718,8 +716,9 @@ class Painter:
             return random_grey(n)
 
 
+    @classmethod
     def _categorical_colors(
-            self, 
+            cls, 
             data: pl.DataFrame, 
             color_by: str | list, 
             color: str | list | dict = 'default',
@@ -770,8 +769,9 @@ class Painter:
                 log(f"Invalid <return_> argument: {kw.get('return_', 'dict')}. Must be 'dict' or 'array'.", fmt="error", class_='PainterError')
 
 
+    @classmethod
     def _numeric_colors(
-            self, 
+            cls, 
             data: pl.DataFrame, 
             color_by: str,
             color: str = 'default',

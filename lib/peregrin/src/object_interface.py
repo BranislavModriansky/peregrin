@@ -287,17 +287,17 @@ class DataObject(Calc):
             timepoints_data: pl.DataFrame = None,
             **kw,
         ):
-            from .graph_assembly.graphs.time_series import plot_ts
+            from .graph_assembly.graphs.time_series import plot_timeseries
             data = timepoints_data if timepoints_data is not None else self.spots_df
-            return plot_ts(data, metric, stat, categories, band, **kw)
+            return plot_timeseries(data, metric, stat, categories, band, **kw)
 
 
     def plot_tracks(self, **kwargs):
         """Reconstruct and plot trajectories from the stored Spots_df."""
-        from .graph_assembly.graphs.tracks import reconstruct
+        from .graph_assembly.graphs.track_reconstruction.tracks import reconstruct
         return reconstruct(self.spots_df, **kwargs)
 
-    def msd(
+    def plot_msd(
         self,
         band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
         categories: Optional[dict[str, list]] = None,
@@ -307,16 +307,16 @@ class DataObject(Calc):
         timelags_data: pl.DataFrame = None,
         **kwargs
     ):
-        from .graph_assembly.graphs.mean_squared_displacement import msd
+        from .graph_assembly.graphs.msd._plot import plot_msd
 
         data = timelags_data if timelags_data is not None else self.spots_df
-        return msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
+        return plot_msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
 
 
-    def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
-        """Plot the turning-angle heatmap from the stored Spots_df."""
-        from .graph_assembly.graphs.mean_squared_displacement import turn_angles
-        return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
+    # def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
+    #     """Plot the turning-angle heatmap from the stored Spots_df."""
+    #     from .graph_assembly.graphs.msd._plot import turn_angles
+    #     return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
 
 
     def plot_directionality_distribution_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
