@@ -41,14 +41,15 @@ class MSD:
         'fit_line_width': ['fit_linewidth', 'fitlinewidth'],
         'fit_alpha': ['fit_a', 'fitalpha'],
         'legend_names': ['legendnames', 'legend_labels', 'legendlabels', 'group_labels', 'grouplabels'],
-        'weights': ['weight', 'w', 'fit_weights', 'fitweights']
+        'weights': ['weight', 'w', 'fit_weights', 'fitweights'],
+        'no_figure': ['no_fig']
     }
 
     def __init__(self):
-        self._figure: Optional[plt.Figure] = None
-        self._result: Optional[dict] = None
+        self.figure: Optional[plt.Figure] = None
+        self.result: Optional[dict] = None
 
-    def msd(
+    def __call__(
         self,
         data: pl.DataFrame,
         categories: Optional[dict[str, list]] = None,
@@ -57,7 +58,7 @@ class MSD:
         log: bool = False,
         linear_fit: bool = False,
         **kw,
-    ) -> plt.Figure | "GraphFormatter":
+    ) -> Optional[GraphFormatter]:
         """Plot MSD versus time lag, optionally with a diffusion-coefficient fit.
 
         Parameters
@@ -82,14 +83,14 @@ class MSD:
 
         Returns
         -------
-        plt.Figure | "GraphFormatter"
+        Optional[GraphFormatter]
         """
         data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
 
         self.kw = get_aliases(kw, self.ALIASES)
 
-        self._result = {}
-        self._figure = None
+        self.result = {}
+        self.figure = None
 
         if is_empty(data):
             _log("Input DataFrame is empty.", class_='EmptyDataError')
@@ -107,10 +108,11 @@ class MSD:
             bootstrap_ci = (band == 'ci')
         )
 
-        # If nothing could be computed, return an empty figure.
-        self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
-        self._figure.patch.set_gid('pg:figure')
-        ax.patch.set_gid('pg:canvas')
+        ax = self.kw.get('ax', None)
+        if ax is None:
+            self.figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
+            self.figure.patch.set_gid('pg:figure')
+            ax.patch.set_gid('pg:canvas')
 
         if linear_fit and not log:
             _log("MSD linear model requires a log scale; <log> set to <True>.", class_='ValueWarning')
@@ -194,7 +196,14 @@ class MSD:
         self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
         self._style_axes(ax)
 
+        if self.kw.get('no_figure', False):
+            return
         return GraphFormatter(self)
+
+
+    @property
+    def projection(self):
+        return 'cartesian'
 
 
     # Computation
@@ -296,7 +305,8 @@ class MSD:
             for idx, legend_line in enumerate(legend.get_lines()):
                 legend_line.set_gid(f'pg:msd-category-{idx}-series-legend')
 
-        self._figure.set_facecolor(self.kw.get('fig_background', 'white'))
+        if self.figure is not None:
+            self.figure.set_facecolor(self.kw.get('fig_background', 'white'))
 
 
     @property
@@ -341,7 +351,7 @@ class MSD:
         fit_targets = [
             f'msd-category-{idx}-fit'
             for idx, (label, _) in enumerate(self._categories)
-            if label in self._result
+            if label in self.result
         ]
         shared_controls = []
         if line_targets:
@@ -408,7 +418,7 @@ class MSD:
         fit_line.set_gid(f'pg:msd-category-{idx}-fit')
 
         sig_figs = self.kw.get('roundresult', 4)
-        self._result[group_label] = {
+        self.result[group_label] = {
             'slope': round_to_sigfigs(slope, sig_figs),
             'intercept': round_to_sigfigs(intercept, sig_figs),
             'diffusion_coefficient': round_to_sigfigs(D, sig_figs)
@@ -416,15 +426,6 @@ class MSD:
 
         if self.kw.get('diffusion_coefficient', True):
             self._annotate_fit(ax, idx, line_color, diffusion_coefficient_label(D))
-
-
-    @property
-    def result(self) -> dict:
-        return self._result
-
-    @property
-    def figure(self) -> plt.Figure:
-        return self._figure
 
 
     def _annotate_fit(self, ax: plt.Axes, idx: int, color: Any, text: str) -> None:
@@ -443,83 +444,86 @@ class MSD:
         annotation.set_gid(f'pg:msd-category-{idx}-diffusion')
 
 
-def turn_angles(
-    data: pl.DataFrame,
-    *,
-    grouping_level: Literal['highest', 'lowest'] | str | int = 'highest',
-    angle_range: int = 15,
-    tlag_range: int = 1,
-    cmap: str = "plasma",
-    **kw,
-) -> Optional[plt.Figure]:
-    """Plot mean directional change (turning angle) over time lags as a colormesh.
 
-    Directional-change statistics are computed on call via :class:`calc`.
-    """
-    text_color = kw.get('text_color', 'black')
-    title = kw.get('title', '')
+class TurnAngles:
 
-    fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)))
+    def __call__(
+        data: pl.DataFrame,
+        *,
+        grouping_level: Literal['highest', 'lowest'] | str | int = 'highest',
+        angle_range: int = 15,
+        tlag_range: int = 1,
+        cmap: str = "plasma",
+        **kw,
+    ) -> Optional[plt.Figure]:
+        """Plot mean directional change (turning angle) over time lags as a colormesh.
 
-    # engine = calc(cat_descr=True, cat_descr_err=True, cat_infer_err=False)
-    data = calc.timelags(
-        data,
-        subset=['directional_change'],
-        grouping_level=grouping_level,
-    )
+        Directional-change statistics are computed on call via :class:`calc`.
+        """
+        text_color = kw.get('text_color', 'black')
+        title = kw.get('title', '')
 
-    if is_empty(data) or 'directional_change_mean' not in data.columns:
-        return None
+        fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)))
 
-    lags = np.sort(data['time_lag'].unique().to_numpy())
-    if lags.size < 2:
-        return None
+        # engine = calc(cat_descr=True, cat_descr_err=True, cat_infer_err=False)
+        data = calc.timelags(
+            data,
+            subset=['directional_change'],
+            grouping_level=grouping_level,
+        )
 
-    tlag_range = lags[1] - lags[0]
+        if is_empty(data) or 'directional_change_mean' not in data.columns:
+            return None
 
-    # One "sample" per group per lag.
-    hierarchy = calc.DEFAULT_CATEGORIES
-    group_key = next((c for c in reversed(hierarchy) if c in data.columns), None)
-    n = data[group_key].n_unique() if group_key else 1
+        lags = np.sort(data['time_lag'].unique().to_numpy())
+        if lags.size < 2:
+            return None
 
-    xvals = data['directional_change_mean'].to_numpy().astype(float)
-    yvals = data['time_lag'].to_numpy().astype(float)
+        tlag_range = lags[1] - lags[0]
 
-    x_bins = np.arange(0, 181, angle_range)
-    y_bins = np.arange(0, lags.max() + tlag_range, tlag_range)
+        # One "sample" per group per lag.
+        hierarchy = calc.DEFAULT_CATEGORIES
+        group_key = next((c for c in reversed(hierarchy) if c in data.columns), None)
+        n = data[group_key].n_unique() if group_key else 1
 
-    H, xe, ye = np.histogram2d(xvals, yvals, bins=[x_bins, y_bins])
+        xvals = data['directional_change_mean'].to_numpy().astype(float)
+        yvals = data['time_lag'].to_numpy().astype(float)
 
-    pcm = ax.pcolormesh(
-        xe, ye, H.T / max(n, 1),
-        cmap=cmap, shading='auto',
-        norm=Normalize(vmin=0, vmax=np.nanmax(H / max(n, 1)) or 1.0),
-    )
+        x_bins = np.arange(0, 181, angle_range)
+        y_bins = np.arange(0, lags.max() + tlag_range, tlag_range)
 
-    ax.set_xlabel(f"Mean directional change [°]", color=text_color)
-    ax.set_ylabel(f"Time lag [{calc.metadata['timeunits']}]", color=text_color)
-    ax.tick_params(colors=text_color, width=0.5)
-    ax.grid(False)
+        H, xe, ye = np.histogram2d(xvals, yvals, bins=[x_bins, y_bins])
 
-    for spine in ax.spines.values():
-        spine.set_visible(True)
-        spine.set_color(text_color)
-        spine.set_linewidth(0.5)
+        pcm = ax.pcolormesh(
+            xe, ye, H.T / max(n, 1),
+            cmap=cmap, shading='auto',
+            norm=Normalize(vmin=0, vmax=np.nanmax(H / max(n, 1)) or 1.0),
+        )
 
-    ax.set_title(title, color=text_color)
+        ax.set_xlabel(f"Mean directional change [°]", color=text_color)
+        ax.set_ylabel(f"Time lag [{calc.metadata['timeunits']}]", color=text_color)
+        ax.tick_params(colors=text_color, width=0.5)
+        ax.grid(False)
 
-    if kw.get('strip_background', True):
-        fig.set_facecolor('none')
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color(text_color)
+            spine.set_linewidth(0.5)
 
-    cbar = plt.colorbar(pcm, ax=ax, aspect=25, pad=0.04)
-    cbar.set_label('Fraction of groups', color=text_color)
-    cbar.ax.tick_params(colors=text_color, width=0.5)
-    for spine in cbar.ax.spines.values():
-        spine.set_color(text_color)
-        spine.set_linewidth(0.5)
+        ax.set_title(title, color=text_color)
 
-    return fig
+        if kw.get('strip_background', True):
+            fig.set_facecolor('none')
+
+        cbar = plt.colorbar(pcm, ax=ax, aspect=25, pad=0.04)
+        cbar.set_label('Fraction of groups', color=text_color)
+        cbar.ax.tick_params(colors=text_color, width=0.5)
+        for spine in cbar.ax.spines.values():
+            spine.set_color(text_color)
+            spine.set_linewidth(0.5)
+
+        return fig
 
 
 
-plot_msd = MSD().msd
+plot_msd = MSD()

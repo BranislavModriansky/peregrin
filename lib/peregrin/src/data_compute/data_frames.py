@@ -1173,17 +1173,11 @@ class Calc:
             case 'timelags':
                 if subset is None:
                     subset = self.columns('timelags')
-                else: 
-                    if 'grouping_level' not in subset: 
-                        subset.append('grouping_level')
                 if any(col for col in subset if col not in df.columns):
                     df = self.timelags(df, subset=subset, **kw)
             case 'timepoints':
                 if subset is None:
                     subset = self.columns('timepoints')
-                else: 
-                    if 'grouping_level' not in subset: 
-                        subset.append('grouping_level')
                 if any(col for col in subset if col not in df.columns):
                     df = self.timepoints(df, subset=subset, **kw)
             case 'tracks':

@@ -5,15 +5,15 @@ from ._stats import (
 )
 
 from ._plot import (
-    plot_directional_distribution_colormesh, 
-    plot_directional_distribution_line, 
-    plot_directional_distribution_rosechart
+    plot_line, 
+    plot_colormesh, 
+    plot_rosechart
 )
 
 __all__ = [
-    'plot_directional_distribution_colormesh',
-    'plot_directional_distribution_line',
-    'plot_directional_distribution_rosechart',
+    'plot_colormesh',
+    'plot_line',
+    'plot_rosechart',
     'vonmises_pdf_density',
     'vonmises_pdf_bounds',
     'get_bins'

@@ -4,7 +4,7 @@ from .utils import is_empty
 from .data_compute import Calc
 
 import polars as pl
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 
 
@@ -26,7 +26,7 @@ class DataObject(Calc):
 
 
     # Creates a DataObject instance with pre-computed spot data for intuitive method chaining.
-    def __call__(self, df: pl.DataFrame, **kwargs) -> "DataObject":
+    def __call__(self, df: pl.DataFrame, **kw) -> "DataObject":
         """
         Compute data from the input DataFrame and store it in the instance.
 
@@ -78,12 +78,12 @@ class DataObject(Calc):
         """
 
         super().__init__(
-            inferential_error=kwargs.get("inferential_error", self.inferential_error),
-            bootstrap_ci=kwargs.get("bootstrap_ci", self.bootstrap_ci),
-            ci_confidence=kwargs.get("ci_confidence", self.ci_confidence),
-            ci_statistic=kwargs.get("ci_statistic", self.ci_statistic),
-            bootstrap_ci_method=kwargs.get("bootstrap_ci_method", self.bootstrap_ci_method),
-            bootstrap_resamples=kwargs.get("bootstrap_resamples", self.bootstrap_resamples)
+            inferential_error=kw.get("inferential_error", self.inferential_error),
+            bootstrap_ci=kw.get("bootstrap_ci", self.bootstrap_ci),
+            ci_confidence=kw.get("ci_confidence", self.ci_confidence),
+            ci_statistic=kw.get("ci_statistic", self.ci_statistic),
+            bootstrap_ci_method=kw.get("bootstrap_ci_method", self.bootstrap_ci_method),
+            bootstrap_resamples=kw.get("bootstrap_resamples", self.bootstrap_resamples)
         )
 
         self.spots_df: Optional[pl.DataFrame] = None
@@ -91,7 +91,7 @@ class DataObject(Calc):
         self.timepoints_df: Optional[pl.DataFrame] = None
         self.timelags_df: Optional[pl.DataFrame] = None
 
-        self.spots_df = self.spots(df, **kwargs)
+        self.spots_df = self.spots(df, **kw)
 
         # Invalidate downstream caches on new input.
         self.tracks_df = None
@@ -115,7 +115,7 @@ class DataObject(Calc):
         source = df if df is not None else self.spots_df
         return source
 
-    def compute_spots(self, df: Optional[pl.DataFrame] = None, **kwargs) -> pl.DataFrame:
+    def compute_spots(self, df: Optional[pl.DataFrame] = None, **kw) -> pl.DataFrame:
         """
         Computes basic per-trajectory-point metrics (previous -> current position) using the :meth:`spots` method.
 
@@ -123,7 +123,7 @@ class DataObject(Calc):
         ----------
         df : pl.DataFrame
             Input DataFrame <- the result DataFrame of the :func:`load_data` function.
-        **kwargs
+        **kw
             Additional keyword arguments passed to the computation.
 
         Returns
@@ -140,13 +140,13 @@ class DataObject(Calc):
         """
 
         if not is_empty(self.spots_df):
-            if (kwargs.get('enriched', False) 
+            if (kw.get('enriched', False) 
                 and 'cum_track_length' not in self.spots_df.columns):
-                self.spots_df = self.spots(df, **kwargs)
+                self.spots_df = self.spots(df, **kw)
             return self.spots_df
-        return self.spots(df, **kwargs)
+        return self.spots(df, **kw)
 
-    def compute_tracks(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, **kwargs) -> pl.DataFrame:
+    def compute_tracks(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, **kw) -> pl.DataFrame:
         """
         Computes per-trajectory metrics using the :meth:`tracks` method.
 
@@ -159,7 +159,7 @@ class DataObject(Calc):
             If None, all available metrics are computed. A metric may expand to
             several output columns (e.g. ``'speed'`` -> ``speed_min``,
             ``speed_max``, ``speed_mean``, ``speed_sd``, ``speed_median``).
-        **kwargs
+        **kw
             Additional keyword arguments passed to the computation functions.
 
         Returns
@@ -189,10 +189,10 @@ class DataObject(Calc):
             - `mean_directional_change_rate`: Mean directional change divided by the time interval. Mean rate of change in direction along the track.
         """
         source = self._resolve_spots(df)
-        self.tracks_df = self.tracks(source, subset=subset, **kwargs)
+        self.tracks_df = self.tracks(source, subset=subset, **kw)
         return self.tracks_df
 
-    def compute_timepoints(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kwargs) -> pl.DataFrame:
+    def compute_timepoints(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kw) -> pl.DataFrame:
         """
         Computes time point statistics for categories (groups) using the :meth:`timepoints` method.
 
@@ -209,7 +209,7 @@ class DataObject(Calc):
             ``inferential_error`` / ``bootstrap_ci`` keyword arguments.
         grouping_level : Literal['highest', 'lowest'] | str | int | list, default='highest'
             Level(s) at which to group the data for computing time point statistics.
-        **kwargs
+        **kw
             Additional keyword arguments passed to the computation. Accepts the
             per-call statistics options ``inferential_error``, ``bootstrap_ci``,
             ``ci_confidence``, ``bootstrap_resamples``, ``bootstrap_ci_method``
@@ -234,10 +234,10 @@ class DataObject(Calc):
             - `cum_mean_directional_change`: Cumulative mean of directional changes up to the current time point.
         """
         source = self._resolve_spots(df)
-        self.timepoints_df = self.timepoints(source, subset=subset, grouping_level=grouping_level, **kwargs)
+        self.timepoints_df = self.timepoints(source, subset=subset, grouping_level=grouping_level, **kw)
         return self.timepoints_df
 
-    def compute_timelags(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kwargs) -> pl.DataFrame:
+    def compute_timelags(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kw) -> pl.DataFrame:
         """
         Computes per-time-interval statistics using the :meth:`timelags` method.
 
@@ -254,7 +254,7 @@ class DataObject(Calc):
             the ``inferential_error`` / ``bootstrap_ci`` keyword arguments.
         grouping_level : Literal['highest', 'lowest'] | str | int | list | None, optional
             Level at which to group the data.
-        **kwargs
+        **kw
             Additional keyword arguments passed to the computation. Accepts the
             per-call statistics options ``inferential_error``, ``bootstrap_ci``,
             ``ci_confidence``, ``bootstrap_resamples``, ``bootstrap_ci_method``
@@ -274,7 +274,7 @@ class DataObject(Calc):
             - `directional_change_var`: Variance of the directional change for the given time lag.
         """
         source = self._resolve_spots(df)
-        self.timelags_df = self.timelags(source, subset=subset, grouping_level=grouping_level, **kwargs)
+        self.timelags_df = self.timelags(source, subset=subset, grouping_level=grouping_level, **kw)
         return self.timelags_df
 
 
@@ -292,10 +292,15 @@ class DataObject(Calc):
             return plot_timeseries(data, metric, stat, categories, band, **kw)
 
 
-    def plot_tracks(self, **kwargs):
+    def plot_tracks(self, **kw):
         """Reconstruct and plot trajectories from the stored Spots_df."""
-        from .graph_assembly.graphs.track_reconstruction.tracks import reconstruct
-        return reconstruct(self.spots_df, **kwargs)
+        from .graph_assembly.graphs.tracks_reconstruction import plot_tracks
+
+        get_func = kw.pop('get_func', False)
+        if get_func:
+            return plot_tracks
+        
+        return plot_tracks(self.spots_df, **kw)
 
     def plot_msd(
         self,
@@ -305,48 +310,81 @@ class DataObject(Calc):
         log: bool = False,
         linear_fit: bool = False,
         timelags_data: pl.DataFrame = None,
-        **kwargs
+        **kw
     ):
         from .graph_assembly.graphs.msd._plot import plot_msd
 
+        get_func = kw.pop('get_func', False)
+        if get_func:
+            return plot_msd
+
         data = timelags_data if timelags_data is not None else self.spots_df
-        return plot_msd(data, categories, band, log=log, linear_fit=linear_fit, **kwargs)
+        return plot_msd(data, categories, band, log=log, linear_fit=linear_fit, **kw)
 
 
-    # def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kwargs):
+    # def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kw):
     #     """Plot the turning-angle heatmap from the stored Spots_df."""
     #     from .graph_assembly.graphs.msd._plot import turn_angles
-    #     return turn_angles(self.spots_df, grouping_level=grouping_level, **kwargs)
+    #     return turn_angles(self.spots_df, grouping_level=grouping_level, **kw)
 
 
-    def plot_directionality_distribution_colormesh(self, track_data: pl.DataFrame = None, **kwargs):
-        """Plot von Mises PDF from the stored Spots_df."""
-        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_colormesh
-
-        data = track_data if track_data is not None else self.spots_df
-        return plot_directional_distribution_colormesh(data, **kwargs)
-
-    def plot_directionality_distribution_line(self, track_data: pl.DataFrame = None, **kwargs):
-        """Plot the von Mises PDF as an area plot from the stored Spots_df."""
-        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_line
-
-        data = track_data if track_data is not None else self.spots_df
-        return plot_directional_distribution_line(data, **kwargs)
-
-    def plot_directionality_distribution_hist(self, track_data: pl.DataFrame = None, **kwargs):
-        """Plot the directional distribution histogram from the stored Spots_df."""
-        from .graph_assembly.graphs.directional_distribution import plot_directional_distribution_rosechart
-
-        data = track_data if track_data is not None else self.spots_df
-        return plot_directional_distribution_rosechart(data, **kwargs)
+    def plot_directional_distribution_line(self, track_data: pl.DataFrame = None, **kw):
+            """Plot the von Mises PDF as an area plot from the stored Spots_df."""
+            from .graph_assembly.graphs.directional_distribution import plot_line
+    
+            get_func = kw.pop('get_func', False)
+            if get_func:
+                return plot_line
+    
+            data = track_data if track_data is not None else self.spots_df
+            return plot_line(data, **kw)
     
 
-    # def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kwargs):
+    def plot_directional_distribution_colormesh(self, track_data: pl.DataFrame = None, **kw):
+        """Plot von Mises PDF from the stored Spots_df."""
+        from .graph_assembly.graphs.directional_distribution import plot_colormesh
+
+        get_func = kw.pop('get_func', False)
+        if get_func:
+            return plot_colormesh
+
+        data = track_data if track_data is not None else self.spots_df
+        return plot_colormesh(data, **kw)
+
+
+    def plot_directional_distribution_hist(self, track_data: pl.DataFrame = None, **kw):
+        """Plot the directional distribution histogram from the stored Spots_df."""
+        from .graph_assembly.graphs.directional_distribution import plot_rosechart
+
+        get_func = kw.pop('get_func', False)
+        if get_func:
+            return plot_rosechart
+
+        data = track_data if track_data is not None else self.spots_df
+        return plot_rosechart(data, **kw)
+
+
+    def report(self, *builders: list[Callable | str, dict], categories: Optional[dict[str, list]] = None, layout: Literal['grid', 'horizontal', 'vertical'] | list[list[int]] | np.ndarray = 'grid', **kw):
+        from .graph_assembly.combinator import report
+        builders = list(builders)
+
+        for i, builder in enumerate(builders):
+            if isinstance(builder, (Callable, str)):
+                builders[i] = [builder, {}]
+
+        for i, (builder, _) in enumerate(builders):
+            if not callable(builder) and isinstance(builder, str):
+                builders[i][0] = getattr(self, builder)(get_func=True)
+
+        return report(self.spots_df, *builders, categories = categories, layout = layout, **kw)
+    
+
+    # def plot_angular_distribution(self, track_data: pl.DataFrame = None, **kw):
     #     """Plot the angular distribution from the stored Spots_df."""
     #     from .graphs.visualize.polar_distribution.polar_distribution import polar_distribution
 
     #     data = track_data if track_data is not None else self.spots_df
-    #     return polar_distribution(data, **kwargs)
+    #     return polar_distribution(data, **kw)
 
     def superviolins(
         self,

@@ -61,7 +61,6 @@ import matplotlib.pyplot as plt
 class GraphFormatter:
     """ Figure wrapper for formatting. """
 
-
     def __init__(self, builder):
         self.builder = builder
         self._svg: str | None = None
@@ -109,10 +108,6 @@ class GraphFormatter:
     @property
     def figure(self) -> plt.Figure:
         return self.builder.figure
-
-    @property
-    def cbar(self):
-        return getattr(self.builder, 'cbar', None)
 
     @property
     def svg(self) -> str:
@@ -188,6 +183,18 @@ class GraphFormatter:
         if hasattr(self.builder, 'result'):
             return self.builder.result
         return 'No result available.'
+
+    @property
+    def cbar(self):
+        return getattr(self.builder, 'cbar', None)
+
+    @property
+    def gca(self):
+        return 
+
+    @property
+    def gcf(self):
+        return
 
 
     @property

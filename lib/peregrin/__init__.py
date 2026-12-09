@@ -5,11 +5,7 @@ from src.data_handling import load_data, make_tree
 from src.object_interface import create_object
 
 
-from src.graph_assembly.graphs.directional_distribution import (
-    plot_directional_distribution_colormesh,
-    plot_directional_distribution_line,
-    plot_directional_distribution_rosechart
-)
+from src.graph_assembly.graphs import directional_distribution
 
 
 @lru_cache(maxsize=1)

@@ -97,25 +97,192 @@ def _get_weights(data: pl.DataFrame, weights: str) -> np.ndarray:
     return weights
 
 
-class VonmisesPDF:
+class _DensMutual:
 
     THETA_LINESPACE = 1440
-    KAPPA = 25
+    KAPPA = 25  
+
+
+    @property
+    def projection(self):
+        return 'polar'
+
+
+    def _graph_primer(self, data: pl.DataFrame, categories: Optional[dict[str, list[Any]]] = None) -> np.ndarray:
+        data = ensure_polars(data).clone()
+
+        if is_empty(data):
+            return GraphFormatter(self)
+        
+        if categories:
+            data = filter_categories(data, categories)
+
+        data = calc.equate(data, 'tracks', 'direction_mean')
+
+        angles  = _get_angles(data, **self.kw)
+        if angles.size < 2:
+            log(f"Input array has less than 2 valid data points: {angles.size}", class_="InsufficientDataError")
+            return None
+        
+        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
+        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
+        kappa = self.kw.get('kappa', self.KAPPA)
+
+        return angles, theta, kappa
+
+
+    def _annotate_theta_axis(self, ax, create: bool = False) -> None:
+        if self.kw.get('label_theta', True):
+            if create:
+                for angle in range(0, 360, 45):
+                    ax.text(np.deg2rad(angle), self.OUTER_RADIUS + 0.1, f"{angle}°", 
+                            ha='center', va='center', fontsize=10, color=self.kw.get('text_color', 'black'), fontweight="medium", zorder=500)
+            else:
+                ax.tick_params(axis="x", labelcolor=self.kw.get('text_color', 'black'))
+        elif not self.kw.get('label_theta', True):
+            ax.set_xticklabels([])
+
+        
+    def _annotate_dens_r_axis(self, ax, rmax) -> None:
+        r_loc = self.kw.get('r_loc', 165)
+
+        if self.kw.get('label_r', True):
+            ax.tick_params(axis="y", labelcolor=self.kw.get('text_color', 'black'))
+
+            ax.set_ylim(0, rmax * 1.1)
+            ax.set_yticks(np.linspace(0, rmax, 5))
+            
+            ax.set_yticklabels(['', f'{rmax * 0.25:.2f}', f'{rmax * 0.50:.2f}', f'{rmax * 0.75:.2f}', f'{rmax:.2f}'])
+            ax.set_rlabel_position(r_loc)
+            ax.yaxis.label.set_color(self.kw.get('label_r_color', 'lightgrey'))
+            ax.yaxis.label.set_fontweight("medium")
+        else:
+            ax.set_yticklabels([])
+
+
+
+class Line(_DensMutual):
 
     def __init__(self):
         self.figure = None
 
-    def plot_colormesh(
+    def __call__(
         self,
         data: pl.DataFrame,
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> 'GraphFormatter':
         self.kw = kw
+        angles, theta, kappa = self._graph_primer(data, categories)
+
+        ax = self.kw.get('ax', None)
+        if ax is None:
+            self.figure, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
+
+        density = vonmises_pdf_density(angles, theta, kappa)
+        bounds  = vonmises_pdf_bounds(kappa)
+
+        if self.kw.get('normalize', True):
+            bounds = (float(density.min()), float(density.max()))
+
+        bounds = (
+            self.kw.get('vmin', bounds[0]),
+            self.kw.get('vmax', bounds[1]),
+        )
+
+        line = self.kw.get('line', True)
+        fill = self.kw.get('fill', True)
+        line_color = self.kw.get('color', 'royalblue')
+        fill_color = self.kw.get('fill_color', 'match')
+        if fill_color == 'match':
+            fill_color = line_color
+        line_width = self.kw.get('line_width', 2)
+        fill_alpha = self.kw.get('fill_alpha', 0.4)
+
+        if line:
+            ax.plot(
+                theta, 
+                density, 
+                color=line_color,
+                linewidth=line_width,
+                zorder=9 
+            )
+        
+        if fill:
+            ax.fill_between(
+                theta, 
+                0, 
+                density, 
+                color=fill_color, 
+                alpha=fill_alpha,
+                zorder=5,
+                linewidth=0
+            )
+
+        self._dials(ax, angles, density, theta)
+        self._annotate_theta_axis(ax)
+        self._annotate_dens_r_axis(ax, bounds[1])
+
+        ax.grid(self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'whitesmoke'))
+        ax.set_facecolor(self.kw.get('background', 'white'))
+        self.figure.set_facecolor(self.kw.get('facecolor', 'none'))
+
+        ax.set_xlabel(self.kw.get('xlabel', 'Direction'), color=self.kw.get('text_color', 'black'))
+        ax.set_ylabel(self.kw.get('ylabel', 'von Mises PDF'), color=self.kw.get('text_color', 'black'))
+
+        if self.kw.get('title', None) is not None:
+            ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
+
+        plt.close(self.figure)
+
+        if self.kw.get('no_figure', False):
+            return None
+        return GraphFormatter(self)
+
+
+    def _dials(self, ax, angles, density, theta) -> None:
+            mean = self.kw.get('mean', True)
+            peak = self.kw.get('peak', True)
+            mean_color = self.kw.get('mean_color', 'black')
+            mean_width = self.kw.get('mean_width', 3)
+            peak_color = self.kw.get('peak_color', self.kw.get('color', 'royalblue'))
+            peak_width = self.kw.get('peak_width', 2)
+    
+            if mean:
+                sin_sum = np.sum(np.sin(angles))
+                cos_sum = np.sum(np.cos(angles))
+    
+                prominent_angle = np.arctan2(sin_sum, cos_sum)
+    
+                length = np.interp(prominent_angle, theta, density)
+    
+                ax.vlines(prominent_angle, 0, length, color=mean_color, linewidth=mean_width, zorder=7)
+            
+            if peak:
+                peak_angle = theta[np.argmax(density)]
+    
+                ax.vlines(peak_angle, 0, density[np.argmax(density)], color=peak_color, linewidth=peak_width, zorder=6)
+    
+
+
+class Colormesh(_DensMutual):
+
+    def __init__(self):
+        self.figure = None 
+
+    def __call__(
+        self,
+        data: pl.DataFrame,
+        categories: Optional[dict[str, list[Any]]] = None,
+        **kw
+    ) -> Optional[GraphFormatter]:
+        self.kw = kw
 
         angles, theta, kappa = self._graph_primer(data, categories)
 
-        fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
+        ax = self.kw.get('ax', None)
+        if ax is None:
+            self.figure, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
 
         density = vonmises_pdf_density(angles, theta, kappa)
         bounds = vonmises_pdf_bounds(kappa)
@@ -181,178 +348,37 @@ class VonmisesPDF:
         ax.tick_params(labelleft=False, labelbottom=False)
 
         sm = plt.cm.ScalarMappable(norm=colormesh_norm, cmap=cmap)
-        cbar = fig.colorbar(sm, ax=ax, orientation='horizontal', pad=0.115, fraction=0.045)
-        cbar.set_ticks([])
+        if self.figure is not None:
+            self.figure.set_facecolor(kw.get('facecolor', 'none'))
+            cbar = self.figure.colorbar(sm, ax=ax, orientation='horizontal', pad=0.115, fraction=0.045)
+            cbar.set_ticks([])
+        else:
+            cbar = plt.colorbar(sm, ax=ax, orientation='horizontal', pad=0.115, fraction=0.045)
+            cbar.set_ticks([])
 
         for i, value in enumerate(bounds):
             cbar.ax.text(0.015 if i == 0 else 0.985, -0.75, f'{value:.2f}', va='center', ha='center', color=kw.get('text_color', 'black'), transform=cbar.ax.transAxes, fontsize=9, fontstyle='italic')
 
         cbar.set_label("Density", labelpad=10, color=kw.get('text_color', 'black'))
-        
-        fig.set_facecolor(kw.get('facecolor', 'none'))
 
-        self.figure = fig 
-        plt.close(fig)
+        plt.close(self.figure)
+
+        if kw.get('no_figure', False):
+            return
         return GraphFormatter(self)
-        
 
 
-    def plot_line(
-        self,
-        data: pl.DataFrame,
-        categories: Optional[dict[str, list[Any]]] = None,
-        **kw
-    ) -> 'GraphFormatter':
-        self.kw = kw
-        angles, theta, kappa = self._graph_primer(data, categories)
-
-        fig, ax = plt.subplots(figsize=kw.get('figsize', (6, 6)), subplot_kw={'projection': 'polar'})
-
-        density = vonmises_pdf_density(angles, theta, kappa)
-        bounds  = vonmises_pdf_bounds(kappa)
-
-        if self.kw.get('normalize', True):
-            bounds = (float(density.min()), float(density.max()))
-
-        bounds = (
-            self.kw.get('vmin', bounds[0]),
-            self.kw.get('vmax', bounds[1]),
-        )
-
-        line = self.kw.get('line', True)
-        fill = self.kw.get('fill', True)
-        line_color = self.kw.get('color', 'royalblue')
-        fill_color = self.kw.get('fill_color', 'match')
-        if fill_color == 'match':
-            fill_color = line_color
-        line_width = self.kw.get('line_width', 2)
-        fill_alpha = self.kw.get('fill_alpha', 0.4)
-
-        if line:
-            ax.plot(
-                theta, 
-                density, 
-                color=line_color,
-                linewidth=line_width,
-                zorder=9 
-            )
-        
-        if fill:
-            ax.fill_between(
-                theta, 
-                0, 
-                density, 
-                color=fill_color, 
-                alpha=fill_alpha,
-                zorder=5,
-                linewidth=0
-            )
-
-        self._dials(ax, angles, density, theta)
-        self._annotate_theta_axis(ax)
-        self._annotate_dens_r_axis(ax, bounds[1])
-
-        ax.grid(self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'whitesmoke'))
-        ax.set_facecolor(self.kw.get('background', 'white'))
-        fig.set_facecolor(self.kw.get('facecolor', 'none'))
-
-        ax.set_xlabel(self.kw.get('xlabel', 'Direction'), color=self.kw.get('text_color', 'black'))
-        ax.set_ylabel(self.kw.get('ylabel', 'von Mises PDF'), color=self.kw.get('text_color', 'black'))
-
-        if self.kw.get('title', None) is not None:
-            ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
-
-        return GraphFormatter(self)
-        
-
-    def _graph_primer(self, data: pl.DataFrame, categories: Optional[dict[str, list[Any]]] = None) -> np.ndarray:
-        data = ensure_polars(data).clone()
-
-        if is_empty(data):
-            return GraphFormatter(self)
-        
-        if categories:
-            data = filter_categories(data, categories)
-
-        data = calc.equate(data, 'tracks', 'direction_mean')
-
-        angles  = _get_angles(data, **self.kw)
-        if angles.size < 2:
-            log(f"Input array has less than 2 valid data points: {angles.size}", class_="InsufficientDataError")
-            return None
-        
-        theta_linespace = self.kw.get('theta_linespace', self.THETA_LINESPACE)
-        theta = np.linspace(0, 2 * np.pi, theta_linespace, endpoint=False)
-        kappa = self.kw.get('kappa', self.KAPPA)
-
-        return angles, theta, kappa
-
-
-    def _dials(self, ax, angles, density, theta) -> None:
-        mean = self.kw.get('mean', True)
-        peak = self.kw.get('peak', True)
-        mean_color = self.kw.get('mean_color', 'black')
-        mean_width = self.kw.get('mean_width', 3)
-        peak_color = self.kw.get('peak_color', self.kw.get('color', 'royalblue'))
-        peak_width = self.kw.get('peak_width', 2)
-
-        if mean:
-            sin_sum = np.sum(np.sin(angles))
-            cos_sum = np.sum(np.cos(angles))
-
-            prominent_angle = np.arctan2(sin_sum, cos_sum)
-
-            length = np.interp(prominent_angle, theta, density)
-
-            ax.vlines(prominent_angle, 0, length, color=mean_color, linewidth=mean_width, zorder=7)
-        
-        if peak:
-            peak_angle = theta[np.argmax(density)]
-
-            ax.vlines(peak_angle, 0, density[np.argmax(density)], color=peak_color, linewidth=peak_width, zorder=6)
-
-
-    def _annotate_theta_axis(self, ax, create: bool = False) -> None:
-
-        if self.kw.get('label_theta', True):
-            if create:
-                for angle in range(0, 360, 45):
-                    ax.text(np.deg2rad(angle), self.OUTER_RADIUS + 0.1, f"{angle}°", 
-                            ha='center', va='center', fontsize=10, color=self.kw.get('text_color', 'black'), fontweight="medium", zorder=500)
-            else:
-                ax.tick_params(axis="x", labelcolor=self.kw.get('text_color', 'black'))
-        elif not self.kw.get('label_theta', True):
-            ax.set_xticklabels([])
-        
-    def _annotate_dens_r_axis(self, ax, rmax) -> None:
-        r_loc = self.kw.get('r_loc', 165)
-
-        if self.kw.get('label_r', True):
-            ax.tick_params(axis="y", labelcolor=self.kw.get('text_color', 'black'))
-
-            ax.set_ylim(0, rmax * 1.1)
-            ax.set_yticks(np.linspace(0, rmax, 5))
-            
-            ax.set_yticklabels(['', f'{rmax * 0.25:.2f}', f'{rmax * 0.50:.2f}', f'{rmax * 0.75:.2f}', f'{rmax:.2f}'])
-            ax.set_rlabel_position(r_loc)
-            ax.yaxis.label.set_color(self.kw.get('label_r_color', 'lightgrey'))
-            ax.yaxis.label.set_fontweight("medium")
-        else:
-            ax.set_yticklabels([])
-
-
-
-class PolarHist:
+class RoseChart:
 
     def __init__(self):
         self.figure = None
 
-    def rosechart(
+    def __call__(
         self, 
         data: pl.DataFrame, 
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
-    ) -> 'GraphFormatter':
+    ) -> Optional[GraphFormatter]:
         self.figure = None
         data = ensure_polars(data).clone()
         self.kw = kw
@@ -395,7 +421,9 @@ class PolarHist:
         if not np.isfinite(gap) or not 0 <= gap < 1:
             raise ValueError("<gap> must be in the range [0, 1).")
 
-        fig, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 6)), subplot_kw={"projection": "polar"})
+        ax = self.kw.get('ax', None)
+        if ax is None:
+            self.figure, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 6)), subplot_kw={"projection": "polar"})
 
         self.bin_edges, self.bin_widths, self.bin_locs, self.bin_counts = get_bins(angles, bins, gap)
         self.angles = angles
@@ -408,16 +436,22 @@ class PolarHist:
 
         ax.grid(visible=self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'lightgray'))
         ax.set_facecolor(self.kw.get('background', 'white'))
-        fig.set_facecolor(self.kw.get('facecolor', 'none'))
+        self.figure.set_facecolor(self.kw.get('facecolor', 'none'))
 
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
 
-        self.figure = fig
-        plt.close(fig)
+        plt.close(self.figure)
+
+        if self.kw.get('no_figure', False):
+            return None
         return GraphFormatter(self)
 
 
+    @property
+    def projection(self):
+        return 'polar'
+    
 
     def _polar_hist(
         self,
@@ -545,15 +579,15 @@ class PolarHist:
     #         columnspacing=1.0
     #     )
 
-    # def _plot_cbar(self, fig, ax, colors, global_edges) -> None:
+    # def _plot_cbar(self, self.figure, ax, colors, global_edges) -> None:
     #     """
     #     Discrete horizontal colorbar for n-tiles.
 
-    #     IMPORTANT: Uses fig.colorbar(..., ax=ax) instead of fig.add_axes(...)
+    #     IMPORTANT: Uses self.figure.colorbar(..., ax=ax) instead of self.figure.add_axes(...)
     #     to avoid Shiny coordmap crashing on Axes without SubplotSpec.
     #     """
-    #     if fig is None:
-    #         fig = ax.figure
+    #     if self.figure is None:
+    #         self.figure = ax.figure
 
     #     ntiles = self.kw.get('ntiles', 10)
     #     outline = self.kw.get('outline', False)
@@ -579,7 +613,7 @@ class PolarHist:
     #     sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
     #     sm.set_array([])
 
-    #     cbar = fig.colorbar(
+    #     cbar = self.figure.colorbar(
     #         sm,
     #         ax=ax,
     #         orientation="horizontal",
@@ -657,7 +691,6 @@ class PolarHist:
 
 
 
-plot_directional_distribution_colormesh = VonmisesPDF().plot_colormesh
-plot_directional_distribution_line = VonmisesPDF().plot_line
-    
-plot_directional_distribution_rosechart = PolarHist().rosechart
+plot_line = Line()
+plot_colormesh = Colormesh()
+plot_rosechart = RoseChart()
