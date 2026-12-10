@@ -14,22 +14,15 @@ from ...painter import paint
 from ....messages import log as _log  # log is recognized as a parameter for the logarithmic scale
 from ....utils import ensure_polars, is_empty, get_aliases, round_to_sigfigs
 from ....data_compute import calc
-from ....data_handling import filter_categories
+from ....data_handler import filter_categories
 
 
 
 class MSD:
-
-    # Constants for color adjustments in linear fits
-    SATURATION_SCALE = 0.7
-    SATURATION_MIN = 0.02
-    SATURATION_MAX = 1.0
-    BRIGHTNESS_SCALE = 0.8
-    BRIGHTNESS_MIN = 0.06
-
+    
     ALIASES = {
         'grouping_level': ['grouping', 'groupby', 'group_by', 'group_level', 'groupby_level'],
-        'fig_size': ['figsize', 'figure_size'],
+        'figsize': ['figsize', 'figure_size'],
         'color_by': ['colour_by', 'colorby', 'colourby', 'cby', 'c_by'],
         'color': ['colour', 'c'],
         'alpha': ['a', 'scatter_alpha', 'line_alpha', 'scatteralpha', 'linealpha'],
@@ -48,6 +41,7 @@ class MSD:
     def __init__(self):
         self.figure: Optional[plt.Figure] = None
         self.result: Optional[dict] = None
+        self.kw: dict = {}
 
     def __call__(
         self,
@@ -110,7 +104,7 @@ class MSD:
 
         ax = self.kw.get('ax', None)
         if ax is None:
-            self.figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
+            self.figure, ax = plt.subplots(figsize=self.figsize)
             self.figure.patch.set_gid('pg:figure')
             ax.patch.set_gid('pg:canvas')
 
@@ -198,12 +192,18 @@ class MSD:
 
         if self.kw.get('no_figure', False):
             return
+        plt.close(self.figure)
         return GraphFormatter(self)
 
 
     @property
     def projection(self):
         return 'cartesian'
+
+    @property
+    def figsize(self):
+        """ Get the figure size (width, height). """
+        return self.kw.get('figsize', (6, 5))
 
 
     # Computation
@@ -445,7 +445,7 @@ class MSD:
 
 
 
-class TurnAngles:
+class TurningAngles:
 
     def __call__(
         data: pl.DataFrame,

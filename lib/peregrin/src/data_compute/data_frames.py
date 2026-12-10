@@ -1185,6 +1185,9 @@ class Calc:
                     subset = self.columns('tracks')
                 if any(col for col in subset if col not in df.columns):
                     df = self.tracks(df, subset=subset, **kw)
+            case 'spots':
+                if any(col for col in self.columns('spots') if col not in df.columns):
+                    log(f"Missing spots columns: {', '.join(col for col in self.columns('spots') if col not in df.columns)} -> process will most likely fail.", class_='DataWarning')
             case _:
                 log(f"Unrecognized <to> target values: {to}", class_='ValueError')
 

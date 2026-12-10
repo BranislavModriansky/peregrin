@@ -221,6 +221,7 @@ class DataLoader:
             records.append(df)
 
         result = self._merge(records, used_categories)
+        result = calc.assign_track_uid(result)
 
         return self._attach_metadata(result)
 

@@ -12,7 +12,7 @@ from ...painter import paint
 
 from ....messages import log
 from ....utils import ensure_polars, is_empty, get_aliases
-from ....data_handling import filter_categories
+from ....data_handler import filter_categories
 from ....data_compute import calc
 
 import warnings
@@ -22,7 +22,7 @@ class TimeSeries:
 
     ALIASES = {
         'grouping_level': ['grouping', 'groupby', 'group_by'],
-        'fig_size': ['figsize', 'figure_size'],
+        'figsize': ['figsize', 'figure_size'],
         'color_by': ['colour_by', 'colorby', 'colourby'],
         'color': ['colour'],
     }
@@ -71,7 +71,7 @@ class TimeSeries:
             # data = self._compute_series(data, metric, band)
 
         # If nothing could be computed, return an empty figure.
-        self._figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 5)))
+        self._figure, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 5)))
         self._figure.patch.set_gid('pg:figure')
         ax.patch.set_gid('pg:canvas')
 

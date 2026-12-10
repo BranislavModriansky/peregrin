@@ -22,7 +22,7 @@ from ...data_compute import calc
 class SuperPlots:
 
     ALIASES = {
-        'fig_size': ['figsize', 'figure_size']
+        'figsize': ['figsize', 'figure_size']
     }
 
 
@@ -48,7 +48,7 @@ class SuperPlots:
 
         self.kw = get_aliases(kw, self.ALIASES)
 
-        self.figure, ax = plt.subplots(figsize=self.kw.get('fig_size', (6, 8)))
+        self.figure, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 8)))
 
         if categories:
             data = categorize(data, categories)

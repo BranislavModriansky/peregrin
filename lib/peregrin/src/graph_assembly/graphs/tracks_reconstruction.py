@@ -16,12 +16,12 @@ from ..params import GraphParams as GP
 from ...utils import get_aliases, ensure_polars, is_empty
 from ..formatter import GraphFormatter
 from ...messages import log
-from ...data_handling import filter_categories
+from ...data_handler import filter_categories
 from ...data_compute import calc
 
 
 class _Backdrop(Artist):
-    """Pre-rendered figure pixels drawn 1:1 (no resampling, unlike ``figimage``)."""
+    """ Pre-rendered figure pixels drawn 1:1 (no resampling, unlike `figimage`)."""
 
     def __init__(self, rgba: np.ndarray):
         super().__init__()
@@ -100,7 +100,7 @@ class ReconstructTracks:
         self._labels: Optional[list[str]] = None
         self._segments = np.empty((0, 2, 2), dtype=float)
 
-    def reconstruct(
+    def __call__(
         self,
         data: pl.DataFrame,
         categories: Optional[dict[str, list[Any]]] = None,
@@ -145,6 +145,7 @@ class ReconstructTracks:
         if categories:
             data = filter_categories(data, categories)
         
+        data = calc.equate(data, to='spots')
         data = data.sort(['track_uid', 'time_point'])
         self._cache_arrays(data)
 
@@ -156,12 +157,18 @@ class ReconstructTracks:
         self._build_geometry()   # every array used by figure, html and animate() is computed here, once
         self._labels = self._annotation_labels(data)
 
-        fig, ax = self._new_axes()
+        self.figure, ax = self._new_axes()
         self._build_tracks(ax)
         self._finish_axes(ax)
-        if self.kw.get('show_cbar', True) and self.cbar is not None:
-            self.cbar.add_to(fig, placement=kw.get('cbar_placement', 'v-rightbottom'), label=kw.get('color_by', None), **kw)
-        self.figure = fig
+
+        if (self.figure is not None and
+            self.kw.get('show_cbar', True) and 
+            self.cbar is not None):
+            self.cbar.add_to(self.figure, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
+
+        if self.kw.get('no_figure', False):
+            return
+        plt.close(self.figure)
         return GraphFormatter(self)
 
 
@@ -201,6 +208,15 @@ class ReconstructTracks:
             spine.set_color(frame_color)
 
         return ax
+
+
+    @property
+    def projection(self):
+        return 'polar' if self.align_start else 'cartesian'
+
+    @property
+    def figsize(self):
+        return self.kw.get('figsize', (6, 5))
 
 
     # ---- animation ---------------------------------------------------------
@@ -576,15 +592,20 @@ class ReconstructTracks:
             log(f"Unexpected return value from paint: {c}", class_='ValueError')
 
 
-    def _new_axes(self, dpi=None):
-        fig, ax = plt.subplots(
-            figsize=(6, 5), dpi=dpi or self.kw.get('dpi', 150),
-            subplot_kw={'projection': 'polar'} if self.align_start else {},
-        )
-        fig.patch.set_gid('pg:figure')
-        ax.patch.set_gid('pg:canvas')
+    def _new_axes(self, ax: Optional[plt.Axes] = None):
+        if ax is None:
+            fig, ax = plt.subplots(
+                figsize=self.figsize, dpi=self.kw.get('dpi', 150),
+                subplot_kw={'projection': 'polar'} if self.align_start else {},
+            )
+            fig.patch.set_gid('pg:figure')
+            ax.patch.set_gid('pg:canvas')
+        else:
+            fig = None
+
         self._setup_axes(ax)          # return value ignored -> fixes polar crash
         self._style_axes(fig, ax)
+        
         return fig, ax
         
 
@@ -742,4 +763,4 @@ class ReconstructTracks:
         return ax
 
 
-plot_tracks = ReconstructTracks().reconstruct
+plot_tracks = ReconstructTracks()

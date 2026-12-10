@@ -22,7 +22,7 @@ from ...params import GraphParams as GP
 from ...formatter import GraphFormatter
 from ....utils import get_aliases, ensure_polars, is_empty
 from ....messages import log
-from ....data_handling import filter_categories
+from ....data_handler import filter_categories
 from ....data_compute import calc
 
 
@@ -102,10 +102,17 @@ class _DensMutual:
     THETA_LINESPACE = 1440
     KAPPA = 25  
 
+    ALIASES = {
+        'figsize': ['fig_size', 'figure_size']
+    }
 
     @property
     def projection(self):
         return 'polar'
+
+    @property
+    def figsize(self):
+        return (6, 6)
 
 
     def _graph_primer(self, data: pl.DataFrame, categories: Optional[dict[str, list[Any]]] = None) -> np.ndarray:
@@ -164,15 +171,16 @@ class _DensMutual:
 class Line(_DensMutual):
 
     def __init__(self):
-        self.figure = None
+        self.figure: Optional[plt.Figure] = None
+        self.kw: dict = {}
 
     def __call__(
         self,
         data: pl.DataFrame,
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
-    ) -> 'GraphFormatter':
-        self.kw = kw
+    ) -> GraphFormatter:
+        self.kw = get_aliases(kw, self.ALIASES)
         angles, theta, kappa = self._graph_primer(data, categories)
 
         ax = self.kw.get('ax', None)
@@ -233,10 +241,9 @@ class Line(_DensMutual):
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
 
-        plt.close(self.figure)
-
         if self.kw.get('no_figure', False):
-            return None
+            return
+        plt.close(self.figure)
         return GraphFormatter(self)
 
 
@@ -268,7 +275,8 @@ class Line(_DensMutual):
 class Colormesh(_DensMutual):
 
     def __init__(self):
-        self.figure = None 
+        self.figure: Optional[plt.Figure] = None 
+        self.kw: dict = {}
 
     def __call__(
         self,
@@ -276,7 +284,7 @@ class Colormesh(_DensMutual):
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> Optional[GraphFormatter]:
-        self.kw = kw
+        self.kw = get_aliases(kw, self.ALIASES)
 
         angles, theta, kappa = self._graph_primer(data, categories)
 
@@ -371,7 +379,8 @@ class Colormesh(_DensMutual):
 class RoseChart:
 
     def __init__(self):
-        self.figure = None
+        self.figure: Optional[plt.Figure] = None
+        self.kw: dict = {}
 
     def __call__(
         self, 
@@ -381,7 +390,7 @@ class RoseChart:
     ) -> Optional[GraphFormatter]:
         self.figure = None
         data = ensure_polars(data).clone()
-        self.kw = kw
+        self.kw = get_aliases(kw, self.ALIASES)
 
         if is_empty(data):
             return GraphFormatter(self)
@@ -423,7 +432,7 @@ class RoseChart:
 
         ax = self.kw.get('ax', None)
         if ax is None:
-            self.figure, ax = plt.subplots(figsize=self.kw.get('figsize', (6, 6)), subplot_kw={"projection": "polar"})
+            self.figure, ax = plt.subplots(figsize=self.figsize, subplot_kw={"projection": "polar"})
 
         self.bin_edges, self.bin_widths, self.bin_locs, self.bin_counts = get_bins(angles, bins, gap)
         self.angles = angles
@@ -451,7 +460,11 @@ class RoseChart:
     @property
     def projection(self):
         return 'polar'
-    
+
+    @property
+    def figsize(self):
+        """ Get the figure size (width, height). """
+        return self.kw.get('figsize', (6, 6))
 
     def _polar_hist(
         self,

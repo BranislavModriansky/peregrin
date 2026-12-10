@@ -1,16 +1,20 @@
 from functools import lru_cache
 from src.messages import logger, exceptions
 
-from src.data_handling import load_data, make_tree
+from src.data_handler import load_data, make_tree
 from src.object_interface import create_object
 
 
-from src.graph_assembly.graphs import directional_distribution
+from src.graph_assembly.graphs import (
+    directional_distribution,
+    msd,
+)
 
 
 @lru_cache(maxsize=1)
 def _get_computers():
     from src.data_compute import Calc
+    
     _calc = Calc()
     return _calc.spots, _calc.tracks, _calc.timepoints, _calc.timelags
 

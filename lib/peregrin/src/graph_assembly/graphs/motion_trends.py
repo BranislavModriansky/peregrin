@@ -6,7 +6,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 
-from ...data_handling import Categorizer, Painter
+from ...data_handler import Categorizer, Painter
 from ...utils import is_empty
 from ...data_compute import Stats
 
