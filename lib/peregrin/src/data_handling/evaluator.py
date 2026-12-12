@@ -2,6 +2,7 @@ from math import ceil
 from typing import Literal, Optional
 
 from ..computing import calculator as calc
+from .input import InputDF, Metadata
 import polars as pl
 import numpy as np
 import matplotlib.pyplot as plt
@@ -60,19 +61,23 @@ def _plot_duration_distributions(data: pl.DataFrame, categories: list[str]) -> p
 
 
 def assess_data_quality(
-    data: pl.DataFrame, 
-    balance: bool = False, 
+    data: pl.DataFrame,
+    *,
+    balance: bool = True, 
     target_categories: Literal['highest', 'all'] | list[str] = 'all',
     **kw
 ):
+    metadata = Metadata()
+    if hasattr(data, 'metadata'):
+        metadata = data.metadata
     result, data = balance_data(data, target_categories=target_categories, **kw)
 
     if not balance:
         return result
-    return result, data
+    return result, InputDF(data, metadata=metadata)
 
 
-def assess_track_quality(data: pl.DataFrame, **kw): 
+def assess_track_quality(data: pl.DataFrame):
     """
     Evaluate the quality of the given data.
 
@@ -88,7 +93,7 @@ def assess_track_quality(data: pl.DataFrame, **kw):
     dict
         A dictionary containing quality control metrics and suggestions.
     """
-
+    return
     categories = [col for col in calc.DEFAULT_CATEGORIES if col in data.columns and col != 'track_uid'][::-1]
 
     figure = _plot_duration_distributions(data, categories)
