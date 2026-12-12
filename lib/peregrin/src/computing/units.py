@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from types import MappingProxyType
 from typing import Optional
-from .metadata import Metadata
+
 from ..messages import log
 from ..utils import map_aliases
 
 
-TIME_UNIT_ALIASES = {
+TIMEUNITS_ALIASES = {
     "ns": (
         "nanoseconds",
         "nanosecond",
@@ -52,7 +52,7 @@ TIME_UNIT_ALIASES = {
     )
 }
 
-SPATIAL_UNIT_ALIASES = {
+SPATIALUNITS_ALIASES = {
     "pm": (
         "picometers",
         "picometer"
@@ -113,12 +113,12 @@ UNIT_TO_MICRONS = MappingProxyType({
 
 
 def get_units(
-    metadata: Optional['Metadata'],
+    metadata: dict,
     *columns: str,
 ) -> dict[str, str]:
     """Return units for known calculation columns."""
-    timeunits = metadata.timeunits
-    spatialunits = metadata.spatialunits
+    timeunits = metadata.get('timeunits')
+    spatialunits = metadata.get('spatialunits')
 
     speed = f"{spatialunits} ⋅ {timeunits}⁻¹"
     units = {
@@ -171,8 +171,8 @@ def get_units(
 
 def convert_units(value: float, from_unit: str, to_unit: str) -> float:
     """Convert between supported time or length units."""
-    from_unit = map_aliases({from_unit: from_unit}, TIME_UNIT_ALIASES).get(from_unit, from_unit)
-    to_unit   = map_aliases({to_unit: to_unit}, TIME_UNIT_ALIASES).get(to_unit, to_unit)
+    from_unit = map_aliases({from_unit: from_unit}, TIMEUNITS_ALIASES).get(from_unit, from_unit)
+    to_unit   = map_aliases({to_unit: to_unit}, TIMEUNITS_ALIASES).get(to_unit, to_unit)
 
     units = UNIT_TO_SECONDS if from_unit in UNIT_TO_SECONDS else UNIT_TO_MICRONS
 

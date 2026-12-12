@@ -7,31 +7,11 @@ from ...messages import log
 import polars as pl
 from typing import Optional
 from ...utils import get_alias
-from ...computing import TIME_UNIT_ALIASES, SPATIAL_UNIT_ALIASES
+from ...computing import TIMEUNITS_ALIASES, SPATIALUNITS_ALIASES
 
 
 @dataclass
-class FileMetadata:
-
-    spatialunits: Optional[str] = None
-    timeunits: Optional[str] = None
-    timeinterval: Optional[float] = None
-    nframes: Optional[int] = None
-    columns: set[str] = field(default_factory=set)
-
-    def __setattr__(self, name, value):
-        if value is not None:
-            if name == "spatialunits":
-                value = get_alias(value, SPATIAL_UNIT_ALIASES)
-            elif name == "timeunits":
-                value = get_alias(value, TIME_UNIT_ALIASES)
-        super().__setattr__(name, value)
-
-
-from dataclasses import dataclass, field
-
-@dataclass
-class InputMetadata:
+class Metadata:
     """
     Input metadata container.
 
@@ -56,14 +36,14 @@ class InputMetadata:
     timeinterval: Optional[float] = None
     nframes: Optional[int] = None
     columns: set[str] = field(default_factory=set)
-    file_metadata: dict[str, FileMetadata] = field(default_factory=dict)
+    file_metadata: dict[str, Metadata] = field(default_factory=dict)
 
     def __setattr__(self, name, value):
         if value is not None:
             if name == "spatialunits":
-                value = get_alias(value, SPATIAL_UNIT_ALIASES)
+                value = get_alias(value, SPATIALUNITS_ALIASES)
             elif name == "timeunits":
-                value = get_alias(value, TIME_UNIT_ALIASES)
+                value = get_alias(value, TIMEUNITS_ALIASES)
             elif name == "columns":
                 value = set(value)
         super().__setattr__(name, value)
@@ -75,10 +55,10 @@ class InputMetadata:
         metas = list(self.file_metadata.values())
         first = metas[0]
 
-        all_time_units = {m.timeunits for m in metas}
-        all_spatial_units = {m.spatialunits for m in metas}
-        all_n_frames = {m.nframes for m in metas}
-        all_time_intervals = {m.timeinterval for m in metas}
+        all_timeunits = {m.timeunits for m in metas}
+        all_spatialunits = {m.spatialunits for m in metas}
+        all_nframes = {m.nframes for m in metas}
+        all_timeintervals = {m.timeinterval for m in metas}
         all_columns = {frozenset(m.columns) for m in metas}  # sets aren't hashable
 
         # Start from the first file's values
@@ -89,58 +69,93 @@ class InputMetadata:
         self.columns = first.columns
 
         # Missing units
-        if self.timeunits in (None, "", "_"):
+        if self.timeunits in (None, "", "<unresolved>"):
             log(
                 "No time units found in input files. Please specify the time units "
-                "using <load_data result>.metadata.set_timeunits(<'unit'>)",
+                "using <load_data result>.metadata.timeunits(<'unit'>)",
                 class_="DataLoaderWarning",
             )
-            self.timeunits = "_"
-        if self.spatialunits in (None, "", "_"):
+            self.timeunits = "<unresolved>"
+        if self.spatialunits in (None, "", "<unresolved>"):
             log(
                 "No spatial units found in input files. Please specify the spatial units "
-                "using <load_data result>.metadata.set_spatialunits(<'unit'>)",
+                "using <load_data result>.metadata.spatialunits(<'unit'>)",
                 class_="DataLoaderWarning",
             )
-            self.spatialunits = "_"
+            self.spatialunits = "<unresolved>"
 
         # Inconsistencies across files
-        if len(all_time_units) > 1:
-            self.timeunits = "_"
-            log(f"Inconsistent time units across input files -> found {all_time_units}.",
+        if len(all_timeunits) > 1:
+            self.timeunits = "<unresolved>"
+            log(f"Inconsistent time units across input files -> found {all_timeunits}.",
+                "Set the time units manually using load_data(time_units='<unit>') to resolve this warning,",
+                "or manually change the current metadata value using <load_data result>.timeunits(<'unit'>).",
                 class_="DataLoaderWarning")
-        if len(all_spatial_units) > 1:
-            self.spatialunits = "_"
-            log(f"Inconsistent spatial units across input files -> found {all_spatial_units}.",
+        if len(all_spatialunits) > 1:
+            self.spatialunits = "<unresolved>"
+            log(f"Inconsistent spatial units across input files -> found {all_spatialunits}.",
+                "Set the spatial units manually using load_data(spatial_units='<unit>') to resolve this warning,",
+                "or manually change the current metadata value using <load_data result>.spatialunits(<'unit'>).",
                 class_="DataLoaderWarning")
-        if len(all_n_frames) > 1:
-            self.nframes = None
-            log(f"Inconsistent number of frames across input files -> found {all_n_frames}.",
+        if len(all_nframes) > 1:
+            self.nframes = max(all_nframes)
+            log(f"Inconsistent number of frames across input files -> found {all_nframes} -> selecting maximal value {self.nframes}.",
                 class_="DataLoaderWarning")
-        if len(all_time_intervals) > 1:
-            self.timeinterval = None
-            log(f"Inconsistent time intervals across input files -> found {all_time_intervals}.",
-                class_="DataLoaderWarning")
+        if len(all_timeintervals) > 1:
+            self.timeinterval = min(all_timeintervals)
             # kept as the first file's value, as in your original
-            log(f"Inconsistent time intervals across input files -> found {all_time_intervals}.",
+            log(f"Inconsistent time intervals across input files -> found {all_timeintervals} -> selecting minimal value {self.timeinterval}.",
                 class_="DataLoaderWarning")
         if len(all_columns) > 1:
             self.columns = set()
             log(f"Inconsistent columns across input files -> found {len(all_columns)} distinct schemas.",
                 class_="DataLoaderWarning")
+            
 
+class InputDF:
+    """ Wrapper around a polars DataFrame for carrying a `.metadata` (Metadata) attribute. """
 
-class Input:
-    """ Wrapper around a polars DataFrame for carrying a `.metadata` (InputMetadata) attribute. """
-
-    def __init__(self, df: pl.DataFrame, metadata: InputMetadata = None):
+    def __init__(self, df: pl.DataFrame, metadata: Metadata = None):
         self._df = df
-        self.metadata = metadata
+        self._metadata = metadata or Metadata()
 
     # Property for accessing the underlying polars DataFrame
     @property
     def df(self) -> pl.DataFrame:
         return self._df
+
+    # Property for accessing the metadata
+    @property
+    def metadata(self) -> Metadata:
+        return self._metadata
+
+    @property
+    def timeunits(self) -> str:
+        return self._metadata.timeunits
+
+    @timeunits.setter
+    def timeunits(self, value: str):
+        self._metadata.timeunits = get_alias(value, TIMEUNITS_ALIASES)
+
+    @property
+    def spatialunits(self) -> str:
+        return self._metadata.spatialunits
+
+    @spatialunits.setter
+    def spatialunits(self, value: str):
+        self._metadata.spatialunits = get_alias(value, SPATIALUNITS_ALIASES)
+
+    @property
+    def nframes(self) -> int:
+        return self._metadata.nframes
+
+    @property
+    def timeinterval(self) -> str:
+        return self._metadata.timeinterval
+
+    @property
+    def input_columns(self) -> set:
+        return self._metadata.columns
 
     # Delegate attribute access to the underlying polars DataFrame for all other attributes
     def __getattr__(self, name):

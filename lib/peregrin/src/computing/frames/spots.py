@@ -1,13 +1,12 @@
 from __future__ import annotations
-
+from typing import Optional
 import numpy as np
 import polars as pl
 
 from ...messages import log
 from ...utils import ensure_polars, is_empty
-from ..grouping import assign_track_uid
+from ..frame_utils import assign_track_uid, resolve_timeinterval
 from ..schemas import cast_categoricals, data_columns
-from ..metadata import Metadata, resolve_timeinterval
 
 _EMPTY_DATA_MESSAGE = "Input DataFrame is empty. No computations performed."
 
@@ -44,23 +43,21 @@ def cum_greatest_distance(
 def enrich_spots(
     data: pl.DataFrame,
     *,
-    timeinterval: float | None = None,
-    metadata: Metadata | dict | None = None,
-    uid: str = "track_uid",
+    timeinterval: Optional[float] = None
 ) -> pl.DataFrame:
     """Add cumulative per-track measures to spot-level data."""
     if "cum_track_length" in data.columns:
         return data
 
     if timeinterval is None:
-        timeinterval = resolve_timeinterval(data, metadata)
+        timeinterval = resolve_timeinterval(data, timeinterval)
 
-    data = data.sort([uid, "time_point"])
-    elapsed = pl.col("time_point") - pl.col("time_point").first().over(uid)
+    data = data.sort(["track_uid", "time_point"])
+    elapsed = pl.col("time_point") - pl.col("time_point").first().over("track_uid")
 
     x_values = data["x_coordinate"].to_numpy()
     y_values = data["y_coordinate"].to_numpy()
-    lengths = data.group_by(uid, maintain_order=True).len()["len"].to_numpy()
+    lengths = data.group_by("track_uid", maintain_order=True).len()["len"].to_numpy()
     greatest_distances = np.empty(len(data))
     start = 0
     for length in lengths:
@@ -71,11 +68,11 @@ def enrich_spots(
         start += length
 
     data = data.with_columns(
-        pl.col("time_point").cum_count().over(uid).cast(pl.Float64).alias("_cumcount"),
-        pl.col("distance").cum_sum().over(uid).alias("cum_track_length"),
+        pl.col("time_point").cum_count().over("track_uid").cast(pl.Float64).alias("_cumcount"),
+        pl.col("distance").cum_sum().over("track_uid").alias("cum_track_length"),
         (
-            (pl.col("x_coordinate") - pl.col("x_coordinate").first().over(uid)).pow(2)
-            + (pl.col("y_coordinate") - pl.col("y_coordinate").first().over(uid)).pow(2)
+            (pl.col("x_coordinate") - pl.col("x_coordinate").first().over("track_uid")).pow(2)
+            + (pl.col("y_coordinate") - pl.col("y_coordinate").first().over("track_uid")).pow(2)
         ).sqrt().alias("cum_track_displacement"),
     ).with_columns(
         pl.when(pl.col("cum_track_displacement") == 0)
@@ -118,11 +115,11 @@ def enrich_spots(
         (
             (
                 pl.col("direction") - pl.col("direction").shift(1)
-            ).over(uid) + np.pi
+            ).over("track_uid") + np.pi
         ).mod(2 * np.pi).sub(np.pi).abs().degrees().alias("directional_change")
     ).with_columns(
-        pl.col("directional_change").cum_sum().over(uid).alias("cum_sum_directional_change"),
-        pl.col("directional_change").is_not_null().cum_sum().over(uid)
+        pl.col("directional_change").cum_sum().over("track_uid").alias("cum_sum_directional_change"),
+        pl.col("directional_change").is_not_null().cum_sum().over("track_uid")
         .cast(pl.Float64).alias("_valid_count"),
     ).with_columns(
         (
@@ -144,8 +141,8 @@ def enrich_spots(
     )
 
     data = data.with_columns(
-        pl.col("direction").sin().cum_sum().over(uid).alias("_cum_sin"),
-        pl.col("direction").cos().cum_sum().over(uid).alias("_cum_cos"),
+        pl.col("direction").sin().cum_sum().over("track_uid").alias("_cum_sin"),
+        pl.col("direction").cos().cum_sum().over("track_uid").alias("_cum_cos"),
         (pl.col("_cumcount") - 1).alias("_n_angles"),
     ).with_columns(
         pl.arctan2(pl.col("_cum_sin"), pl.col("_cum_cos")).alias("cum_direction_mean"),
@@ -167,25 +164,30 @@ def enrich_spots(
 
 
 
-def compute_spots(data: pl.DataFrame, **kwargs) -> pl.DataFrame:
+def compute_spots(
+    timeinterval: Optional[float],
+    *,
+    data: pl.DataFrame,
+    enriched: bool = False,
+    **_
+) -> pl.DataFrame:
     """Compute per-trajectory-point metrics (distance, direction and frame)."""
     if is_empty(data):
         log(_EMPTY_DATA_MESSAGE, class_="EmptyDataError")
         return pl.DataFrame(schema=data_columns("spots", ignore_error=True))
 
     data = ensure_polars(data)
-    uid = "track_uid"
-    data = assign_track_uid(data, uid)
+    data = assign_track_uid(data, "track_uid")
     categories = [column for column in data_columns("spots", data) if column in data.columns]
     data = data.sort(categories + ["time_point"])
 
     data = data.with_columns(
         (
-            pl.col("time_point").rank(method="dense").over(uid) - 1
+            pl.col("time_point").rank(method="dense").over("track_uid") - 1
         ).cast(pl.Int64).alias("frame")
     )
     max_frames_per_time = (
-        data.group_by([uid, "time_point"])
+        data.group_by(["track_uid", "time_point"])
         .agg(pl.col("frame").n_unique().alias("_n"))
         .select(pl.col("_n").max())
         .item()
@@ -201,10 +203,10 @@ def compute_spots(data: pl.DataFrame, **kwargs) -> pl.DataFrame:
     data = data.with_columns(
         (
             pl.col("x_coordinate") - pl.col("x_coordinate").shift(1)
-        ).over(uid).alias("_dx"),
+        ).over("track_uid").alias("_dx"),
         (
             pl.col("y_coordinate") - pl.col("y_coordinate").shift(1)
-        ).over(uid).alias("_dy"),
+        ).over("track_uid").alias("_dy"),
     ).with_columns(
         (pl.col("_dx").pow(2) + pl.col("_dy").pow(2)).sqrt().alias("distance"),
         pl.arctan2(pl.col("_dy"), pl.col("_dx")).alias("direction"),
@@ -212,13 +214,8 @@ def compute_spots(data: pl.DataFrame, **kwargs) -> pl.DataFrame:
 
     keep = [column for column in data.columns if column in data_columns("spots", data)]
     data = data.select(keep)
-    if kwargs.get("enriched", False):
-        data = enrich_spots(
-            data,
-            timeinterval=kwargs.get("timeinterval"),
-            metadata=kwargs.get("metadata"),
-            uid=kwargs.get("uid", uid),
-        )
+    if enriched:
+        data = enrich_spots(data, timeinterval=timeinterval)
 
     if (data["track_id"] % 1 == 0).all():
         data = data.with_columns(pl.col("track_id").cast(pl.Int64))

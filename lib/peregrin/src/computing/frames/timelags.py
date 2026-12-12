@@ -9,8 +9,7 @@ from typing import Optional
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from ..stats import wrap_pi
-from ..grouping import assign_track_uid, get_grouping_level
-from ..metadata import Metadata, resolve_timeinterval
+from ..frame_utils import assign_track_uid, get_grouping_level, resolve_timeinterval
 from ..metrics import MetricRegistry
 from ..schemas import (
     cast_categoricals,
@@ -129,15 +128,15 @@ def compute_lag_pairs(
 
 
 def compute_timelags(
-    data: pl.DataFrame,
     registry: MetricRegistry,
     settings: StatSettings,
-    metadata: Metadata | dict | None,
     bootstrap_config: BootstrapConfig,
+    timeinterval: Optional[float] = None,
     *,
+    data: pl.DataFrame,
     subset: list[str] | str | None = None,
     grouping_level: str | int | list | None = "highest",
-    **kwargs,
+    **_
 ) -> pl.DataFrame:
     """Compute MSD and directional-change statistics by time lag."""
     empty_columns = data_columns("timelags", ignore_error=True)
@@ -169,10 +168,7 @@ def compute_timelags(
         )
         return pl.DataFrame(schema=empty_columns)
 
-    timeinterval = resolve_timeinterval(
-        data,
-        kwargs.get("metadata", metadata),
-    )
+    timeinterval = resolve_timeinterval(data, timeinterval)
     requested = registry.resolve(subset)
 
     all_categories = sorted(

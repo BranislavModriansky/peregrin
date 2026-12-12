@@ -12,7 +12,7 @@ from peregrin.src.data_handling.input.data_loader import DataLoader
 from peregrin.src.data_handling.input.metadata_manager import (
     FileMetadata,
     Input,
-    InputMetadata,
+    Metadata,
 )
 
 
@@ -73,7 +73,7 @@ def test_loader_attaches_file_metadata_and_updates_it_on_unit_conversion(monkeyp
     )
 
     assert isinstance(loaded, Input)
-    assert isinstance(loaded.metadata, InputMetadata)
+    assert isinstance(loaded.metadata, Metadata)
     assert set(loaded.metadata.file_metadata) == {"first.csv", "second.csv"}
     for file_metadata in loaded.metadata.file_metadata.values():
         assert isinstance(file_metadata, FileMetadata)

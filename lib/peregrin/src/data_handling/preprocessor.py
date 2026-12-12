@@ -92,8 +92,7 @@ def balance_data(
     if uid not in data.columns:
         log(f"Track identifier column {uid!r} was not found in the data.", class_="MissingDatError")
 
-    categories = calc.category_columns(data, exclude = uid
-                                       )
+    categories = calc.category_columns(data, exclude = uid)
 
     if target_categories == 'highest':
         target_categories = [categories[-1]]

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import polars as pl
+from typing import Optional
 
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
-from ..grouping import assign_track_uid, get_grouping_level
-from ..metadata import Metadata
+from ..frame_utils import assign_track_uid, get_grouping_level, resolve_timeinterval
 from ..metrics import MetricRegistry
 from ..schemas import cast_categoricals, data_columns
 from ..settings import StatSettings
@@ -17,15 +17,15 @@ _EMPTY_DATA_MESSAGE = "Input DataFrame is empty. No computations performed."
 
 
 def compute_timepoints(
-    data: pl.DataFrame,
     registry: MetricRegistry,
     settings: StatSettings,
-    metadata: Metadata | dict | None,
     bootstrap_config: BootstrapConfig,
+    timeinterval: Optional[float],
     *,
+    data: pl.DataFrame,
     subset: list[str] | str | None = None,
     grouping_level: str | int | list = "highest",
-    **kwargs,
+    **_
 ) -> pl.DataFrame:
     """Compute category statistics by time point."""
     empty_columns = data_columns("timepoints", ignore_error=True)
@@ -42,11 +42,7 @@ def compute_timepoints(
         return pl.DataFrame(schema=empty_columns)
 
     data = assign_track_uid(data)
-    data = enrich_spots(
-        data,
-        metadata=kwargs.get("metadata", metadata),
-        uid=kwargs.get("uid", "track_uid"),
-    )
+    data = enrich_spots(data, timeinterval=resolve_timeinterval(data, timeinterval))
 
     if isinstance(grouping_level, list):
         grouping_sets = [

@@ -125,6 +125,7 @@ def category_columns(
 def data_columns(
     which: str,
     data: Optional[pl.DataFrame] = None,
+    *,
     dtype: Optional[Literal["categorical", "continuous"]] = None,
     ignore_error: bool = False,
 ) -> list[str]:

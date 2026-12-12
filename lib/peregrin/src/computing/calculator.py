@@ -4,7 +4,6 @@ from typing import Callable, Literal, Optional
 
 import polars as pl
 
-
 from ..messages import log
 from .frames import (
     compute_spots,
@@ -12,8 +11,7 @@ from .frames import (
     compute_timepoints,
     compute_tracks
 )
-from .metadata import Metadata
-from .grouping import assign_track_uid
+from .frame_utils import assign_track_uid, resolve_timeinterval
 from .metrics import (
     build_timepoints_registry,
     build_timelags_registry,
@@ -21,6 +19,7 @@ from .metrics import (
 )
 from .schemas import (
     CATEGORY_COLUMNS,
+    category_columns,
     data_columns
 )
 from .settings import (
@@ -57,66 +56,61 @@ class Calculator:
             bootstrap_resamples=bootstrap_resamples,
             bootstrap_ci_method=bootstrap_ci_method,
         )
-        self.metadata: Metadata = Metadata()
         self.bootstrap_config = bootstrap_config or BootstrapConfig()
         self._tracks_registry = build_tracks_registry()
         self._timepoints_registry = build_timepoints_registry()
         self._timelags_registry = build_timelags_registry()
+        self._timeinterval = None
+        self._nframes = 0
+        self._timeunits = "<unresolved>"
+        self._spatialunits = "<unresolved>"
 
-    
+
+    def _catch_metadata(self, data):
+        try:
+            self._timeinterval = resolve_timeinterval(data, self._timeinterval)
+            self._nframes = data.nframes
+            self._timeunits = data.timeunits
+            self._spatialunits = data.spatialunits
+        except AttributeError:
+            if (
+                self._timeunits != "<unresolved>" and
+                self._spatialunits != "<unresolved>" and
+                self._timeinterval is not None
+            ):
+                pass
+            else:
+                log("Missing expected attributes.", class_="AttributeError")
+
     @property
-    def timeinterval(self) -> str:
-        return self.metadata.timeinterval
-
-    @timeinterval.setter
-    def timeinterval(self, value: str) -> None:
-        self._update_metadata(timeinterval=value)
-
-    @property
-    def nframes(self) -> int:
-        return self.metadata.nframes
-
-    @nframes.setter
-    def nframes(self, value: int) -> None:
-        self._update_metadata(nframes=value)
-    
-    @property
-    def timeunits(self) -> str:
-        return self.metadata.timeunits
-
-    @timeunits.setter
-    def timeunits(self, value: str) -> None:
-        self._update_metadata(timeunits=value)
+    def metadata(self):
+        return {
+            "timeinterval": self._timeinterval,
+            "nframes": self._nframes,
+            "timeunits": self._timeunits,
+            "spatialunits": self._spatialunits,
+        }
 
     @property
     def spatialunits(self) -> str:
-        return self.metadata.spatialunits
+        return self._spatialunits
 
-    @spatialunits.setter
-    def spatialunits(self, value: str) -> None:
-        self._update_metadata(spatialunits=value)
+    @property
+    def timeunits(self) -> str:
+        return self._timeunits
 
-    def _update_metadata(self, **values) -> None:
-        metadata = {**self.metadata.get, **values}
-        self.metadata = Metadata.from_mapping(metadata) or Metadata()
-
-    def _resolve_metadata(self, **overrides):
-        metadata = dict(self.metadata.get)
-        provided_metadata = overrides.pop("metadata", None)
-        if isinstance(provided_metadata, Metadata):
-            metadata.update(provided_metadata.get)
-        elif provided_metadata is not None:
-            metadata.update(provided_metadata)
-        for key in ("timeinterval", "nframes", "timeunits", "spatialunits"):
-            if key in overrides:
-                metadata[key] = overrides[key]
-        return Metadata.from_mapping(metadata) or Metadata()
+    @property
+    def timeinterval(self) -> Optional[float]:
+        return self._timeinterval
     
+    @property
+    def nframes(self) -> int:
+        return self._nframes
 
     def get_units(self, *columns: str) -> dict[str, str] | str:
         labels = get_units(self.metadata, *columns)
         if columns:
-            return {col: labels.get(col, "") for col in columns}
+            return {col: labels.get(col, "<unknown>") for col in columns}
         return labels
     
     @staticmethod
@@ -207,16 +201,13 @@ class Calculator:
         return wrap_pi(values, **kw)
 
 
-    def assign_track_uid(self, data: pl.DataFrame, **kw) -> pl.DataFrame:
-        return assign_track_uid(data, **kw)
-
     def spots(self, data: pl.DataFrame, **kw) -> pl.DataFrame:
         """
         Compute per-trajectory-point metrics (previous -> current position).
 
         Parameters
         ----------
-        df : pl.DataFrame
+        data : pl.DataFrame
             Input DataFrame <- `load_data(...)` result.
 
             *Additional keyword arguments:*
@@ -237,11 +228,8 @@ class Calculator:
             - `distance`: Euclidean distance between the previous and the current position.
             - `direction`: Direction of movement between the previous and the current position.
         """
-        input_metadata = Metadata.from_input(data)
-        if input_metadata is not None:
-            self.metadata = input_metadata
-        self.metadata = self._resolve_metadata(**kw)
-        return compute_spots(data, **{**kw, "metadata": self.metadata})
+        self._catch_metadata(data)
+        return compute_spots(self.timeinterval, data=data, **kw)
 
     def tracks(
         self,
@@ -254,7 +242,7 @@ class Calculator:
 
         Parameters
         ----------
-        df : pl.DataFrame
+        data : pl.DataFrame
             Input DataFrame <- `compute_spots(...)` result.
             
         subset : list[str], optional
@@ -300,11 +288,11 @@ class Calculator:
                 Mean rate of change in direction along the track.
         """
         return compute_tracks(
-            data,
             self._tracks_registry,
             self.settings.with_overrides(**kw),
-            self._resolve_metadata(**kw),
             self.bootstrap_config,
+            self.timeinterval,
+            data=data,
             subset=subset,
             **kw,
         )
@@ -322,7 +310,7 @@ class Calculator:
 
         Parameters
         ----------
-        df : pl.DataFrame
+        data : pl.DataFrame
             Input DataFrame <- `compute_spots(...)` result.
 
         subset : list[str], optional
@@ -383,11 +371,11 @@ class Calculator:
             - `tracks_contributing`: Number of tracks contributing to the observation at the current time point.
         """
         return compute_timepoints(
-            data,
             self._timepoints_registry,
             self.settings.with_overrides(**kw),
-            self._resolve_metadata(**kw),
             self.bootstrap_config,
+            self.timeinterval,
+            data=data,
             subset=subset,
             grouping_level=grouping_level,
             **kw,
@@ -406,7 +394,7 @@ class Calculator:
 
         Parameters
         ----------
-        df : pl.DataFrame
+        data : pl.DataFrame
             Input DataFrame <- `compute_spots(...)` result.
 
         subset : list[str], optional
@@ -460,11 +448,11 @@ class Calculator:
         single polars group aggregation per grouping level.
         """
         return compute_timelags(
-            data,
             self._timelags_registry,
             self.settings.with_overrides(**kw),
-            self._resolve_metadata(**kw),
             self.bootstrap_config,
+            self.timeinterval,
+            data=data,
             subset=subset,
             grouping_level=grouping_level,
             **kw,
@@ -535,6 +523,31 @@ class Calculator:
 
         return df
 
+
+    def category_columns(
+        self,
+        df: pl.DataFrame, 
+        *, 
+        inverse: bool = False, 
+        exclude: Optional[list[str]] = None, 
+        include: Optional[list[str]] = None
+    ) -> list[str]:
+        """Return recognized category columns, optionally filtered or extended."""
+        return category_columns(df, inverse=inverse, exclude=exclude, include=include)
+
+    def data_columns(
+        self,
+        which: str,
+        data: Optional[pl.DataFrame] = None,
+        *,
+        dtype: Optional[Literal['categorical', 'continuous']] = None,
+        ignore_error: bool = False
+    ) -> list[str]:
+        """Return the expected DataFrame-dependent columns."""
+        return data_columns(which, data, dtype=dtype, ignore_error=ignore_error)
+
+    def assign_track_uid(self, data: pl.DataFrame, **kw) -> pl.DataFrame:
+        return assign_track_uid(data, **kw)
 
 
 calculator = Calculator()

@@ -11,8 +11,8 @@ from matplotlib.widgets import PolygonSelector, SpanSelector, Cursor
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.stats import gaussian_kde
 
-from .utils import ensure_polars, is_empty
-from .messages import log
+from ..utils import ensure_polars, is_empty
+from ..messages import log
 
 # ============================================================================
 # Base selector

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import polars as pl
+import numpy as np
 
 from ..messages import log
 from .schemas import CATEGORY_COLUMNS
+from typing import Optional
 
 
 def assign_track_uid(data: pl.DataFrame, uid: str = "track_uid") -> pl.DataFrame:
@@ -78,3 +80,20 @@ def get_grouping_level(
         if column in columns and column not in categories
     )
     return categories
+
+
+
+def resolve_timeinterval(
+    data: pl.DataFrame,
+    timeinterval: Optional[float] = None,
+) -> float:
+    """Resolve the time step from explicit metadata or observed time points."""
+    if timeinterval is not None:
+        return float(timeinterval)
+
+    intervals = np.diff(np.sort(data["time_point"].unique().to_numpy()))
+    if intervals.size == 0:
+        return 1.0
+    if np.all(intervals == intervals[0]):
+        return float(intervals[0])
+    return float(np.median(intervals))

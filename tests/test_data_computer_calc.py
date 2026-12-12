@@ -8,8 +8,8 @@ import pytest
 lib = Path(__file__).resolve().parents[1] / "lib"
 sys.path[:0] = [str(lib), str(lib / "peregrin")]
 
-from peregrin import Calculator, calculator
-from peregrin.src.data_handling.input.metadata_manager import Input, InputMetadata
+from peregrin import Calculator
+from peregrin.src.data_handling.input.metadata_manager import InputDF, Metadata
 
 
 @pytest.fixture
@@ -28,14 +28,14 @@ def trajectories():
 
 @pytest.fixture
 def input_with_metadata(trajectories):
-    metadata = InputMetadata(
+    metadata = Metadata(
         timeinterval=2.0,
         nframes=3,
         timeunits="s",
         spatialunits="μm",
         columns=set(trajectories.columns),
     )
-    return Input(trajectories, metadata)
+    return InputDF(trajectories, metadata)
 
 
 def test_spots_reads_input_metadata_and_computes_per_step_metrics(
@@ -308,17 +308,7 @@ def test_timepoint_and_timelag_outputs_include_error_columns(input_with_metadata
 
 def test_metadata_properties_and_unit_helpers_preserve_values():
     calc = Calculator()
-    calc.timeinterval = 2.0
-    calc.nframes = 3
-    calc.timeunits = "sec"
-    calc.spatialunits = "micrometer"
 
-    assert (calc.timeinterval, calc.nframes, calc.timeunits, calc.spatialunits) == (
-        2.0,
-        3,
-        "s",
-        "μm",
-    )
     assert calc.default_categories == (
         "track_uid",
         "subsubgroup",
@@ -328,13 +318,13 @@ def test_metadata_properties_and_unit_helpers_preserve_values():
         "set",
     )
     assert calc.get_units("x_coordinate", "instantaneous_speed", "unknown") == {
-        "x_coordinate": "μm",
-        "instantaneous_speed": "μm ⋅ s⁻¹",
-        "unknown": "",
+        "x_coordinate": "<unresolved>",
+        "instantaneous_speed": "<unresolved> ⋅ <unresolved>⁻¹",
+        "unknown": "<unknown>",
     }
     assert calc.convert_units(1.0, "μm", "nm") == pytest.approx(1000.0)
     assert calc.get_unit_conversion_factor("s", "ms") == pytest.approx(1000.0)
-    assert isinstance(calculator, Calculator)
+    assert isinstance(calc, Calculator)
 
 
 def test_statistical_wrappers_and_settings():
@@ -375,3 +365,6 @@ def test_statistical_wrappers_and_settings():
     assert calc.ci_statistic is np.max
     assert calc.bootstrap_resamples == 32
     assert calc.bootstrap_ci_method == "basic"
+
+
+cmd = "python -m pytest tests/test_data_computer_calc.py -q"

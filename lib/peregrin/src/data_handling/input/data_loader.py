@@ -12,11 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 from ...messages import log
 from ...utils import get_alias, map_aliases
 from ...computing import calculator as calc
-from ...computing.units import SPATIAL_UNIT_ALIASES, TIME_UNIT_ALIASES
+from ...computing.units import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
 import io
 
 
-from .metadata_manager import Input, InputMetadata, FileMetadata
+from .metadata_manager import InputDF, Metadata
 from .directory_reader import make_tree, FileTree, ensure_cached, is_remote
 
 
@@ -33,8 +33,30 @@ class DataLoader:
     }
 
     KEYWORD_ALIASES = {
-        'spatial_units': ['spatialunits', 'spatialunit', 'spatial_units', 'spatial_unit'],
-        'time_units': ['timeunits', 'timeunit', 'time_units', 'time_unit']
+        'spatialunits': (
+            'spatialunit', 
+            'spatial_units', 
+            'spatial_unit'
+        ),
+        'timeunits': (
+            'timeunit', 
+            'time_units', 
+            'time_unit'
+        ),
+        'convert_spatialunits': (
+            'convert_spatial_units_to',
+            'convert_spatial_units',
+            'convert_spatial_unit',
+            'convert_spatial_to',
+            'convert_spatial'
+        ),
+        'convert_timeunits': (
+            'convert_time_units_to',
+            'convert_time_units',
+            'convert_time_unit',
+            'convert_time_to',
+            'convert_time'
+        ),
     }
 
     def load_data(
@@ -46,8 +68,7 @@ class DataLoader:
             'x': 'POSITION_X', 
             'y': 'POSITION_Y'
         }, 
-        *,
-        retain_cols: Optional[list[str]] = None,
+        keep_columns: Optional[list[str] | bool] = None,
         **kwargs
     ) -> pl.DataFrame:
         
@@ -115,41 +136,50 @@ class DataLoader:
             With the default {'id': None, 't': None, 'x': None, 'y': None}, the method will NOT attempt to 
             automatically detect these columns.
         
-        retain_cols : list[str], optional, default None
+        keep : list[str] | bool, default None
             A list of column names from the original input data to be retained. If None, only the essential columns 
             ('track_id', 'time_point', 'x_coordinate', 'y_coordinate') are extracted, while all other columns are discarded.
+            If set to True, all columns from the original input data will be retained.
 
-        convert_time_to : str, optional, default None
+            *Additional keyword arguments:*
+
+        spatialunits : str, optional
+            The spatial units of the input data (e.g., 'nm', 'μm', 'mm', 'cm', 'm'). If not provided, the method will attempt to infer the units from the input metadata.
+        
+        timeunits : str, optional
+            The time units of the input data (e.g., 'ms', 's', 'min', 'h', 'day'). If not provided, the method will attempt to infer the units from the input metadata.
+            
+        convert_time : str, optional
             If provided, time will be converted from the input time units to the specified target unit.
-            If the metadata do not contain time unit information and the time unit is not passed to the function by `time_unit="<value>"`, the method will be skipped.
+            If the metadata do not contain time unit information and the time unit is not passed to the function by `timeunits="<value>"`, the method will be skipped.
             Supported units include: 'ms', 's', 'min', 'h', 'day'.
 
-        convert_spatial_to : str, optional, default None
-            If provided, spatial coordinates will be converted from the input unit `spatial_unit` to the specified target unit. 
-            If the metadata does not contain spatial unit information and the spatial unit is not passed to the function by `spatial_unit="<value>"`, the method will be skipped.
+        convert_spatialunits : str, optional
+            If provided, spatial coordinates will be converted from the input unit `spatialunits` to the specified target unit. 
+            If the metadata does not contain spatial unit information and the spatial unit is not passed to the function by `spatialunits="<value>"`, the method will be skipped.
             If the input units cannot be converted from nor to 'px', the conversion will be skipped.
             Supported units include: 'nm', 'μm', 'mm', 'cm', 'm'.
 
-        ignore_matadata : bool, optional, default False
+        ignore_metadata : bool, default False
             If True, the method will ignore any metadata found in the input files. This is useful when the user wants to manually specify metadata or when the input files contain inconsistent or incorrect metadata.
 
-        invert_y : bool, optional, default False
+        invert_y : bool, default False
             If True, the method will mirror the y-coordinates across their midpoint - useful for correcting mirrored y-coordinates in exported data.
         
-        invert_x : bool, optional, default False
+        invert_x : bool, default False
             If True, the method will mirror the x-coordinates across their midpoint - useful for correcting mirrored x-coordinates in exported data.
 
         merge : Literal['all', 'sets', 'subsets', 'groups', 'subgroups', None], default 'all'
             Specifies how to merge the loaded data:
 
-        split_filename : bool, optional, default False
-            If True, the method will split file names during subsubgroup labeling using the `split_filename_position` and `split_filename_delimiter` parameters.
+        split_filename : bool, default False
+            If True, the method will split file names during subsubgroup labeling using the `split_filename_pos` and `split_filename_delim` parameters.
 
-        split_filename_position : Literal['first', 'last'] | int, optional, default 'last'
+        split_filename_pos : Literal['first', 'last'] | int, default 'last'
             Determines how to split file names during subsubgroup labeling when `split_filename` is True.
-            Either one of 'first' or 'last' to split at the first or last occurrence of the `split_character`, or an integer to split at a specific index.
+            Either one of 'first' or 'last' to split at the first or last occurrence of the `split_filename_delim`, or an integer to split at a specific index.
 
-        split_filename_delimiter : str, optional, default '-'
+        split_filename_delim : str, default '-'
             The character used to split file names for automatic label extraction when `split_filename` is True.
         ```
         'all'       - merge all data into a single DataFrame (default)
@@ -165,11 +195,11 @@ class DataLoader:
         pl.DataFrame
             A single DataFrame containing all loaded data, with condition and replicate labels assigned to each row.
         """
-        self.retain = retain_cols if retain_cols is not None else kwargs.pop('retain', None)
+        self.keep = keep_columns
         self.kwargs = map_aliases(kwargs, self.KEYWORD_ALIASES)
 
         # Per-load metadata container
-        self.metadata = InputMetadata()
+        self.metadata = Metadata()
 
         self.id_col = colnames['id']
         self.t_col  = colnames['t']
@@ -214,16 +244,16 @@ class DataLoader:
             df, raw_metadata = self._read_file(filepath)
             per_file_metadata = self._filter_metadata(raw_metadata)
             if ignore_metadata:
-                active_metadata = FileMetadata(
-                    spatialunits=self.kwargs.get('spatial_units'),
-                    timeunits=self.kwargs.get('time_units'),
+                active_metadata = Metadata(
+                    spatialunits=self.kwargs.get('spatialunits'),
+                    timeunits=self.kwargs.get('timeunits'),
                     columns=set(df.columns),
                 )
             else:
                 file_metadata.update(per_file_metadata)
                 active_metadata = next(
                     iter(per_file_metadata.values()),
-                    FileMetadata(),
+                    Metadata(),
                 )
             df = self._extract(df, active_metadata)
 
@@ -234,7 +264,7 @@ class DataLoader:
 
             records.append(df)
 
-        self.metadata = InputMetadata(file_metadata=file_metadata)
+        self.metadata = Metadata(file_metadata=file_metadata)
         result = self._merge(records, used_categories)
         result = calc.assign_track_uid(result)
 
@@ -262,7 +292,7 @@ class DataLoader:
     def _attach_metadata(self, result):
         """Attach the per-load Metadata object to the merged result."""
         if isinstance(result, pl.DataFrame):
-            result = Input(result, self.metadata)
+            result = InputDF(result, self.metadata)
         elif isinstance(result, dict):
             self._attach_metadata_dict(result)
         return result
@@ -271,7 +301,7 @@ class DataLoader:
         """Attach the per-load Metadata object to all DataFrames in the dictionary."""
         for key, val in node.items():
             if isinstance(val, pl.DataFrame):
-                node[key] = Input(val, self.metadata)
+                node[key] = InputDF(val, self.metadata)
             elif isinstance(val, dict):
                 self._attach_metadata_dict(val)
 
@@ -387,8 +417,8 @@ class DataLoader:
         if not self.kwargs.get('split_filename', False):
             return name
 
-        sep = self.kwargs.get('split_filename_delimiter', '-')
-        how = self.kwargs.get('split_filename_position', 'last')
+        sep = self.kwargs.get('split_filename_delim', '-')
+        how = self.kwargs.get('split_filename_pos', 'last')
 
         if isinstance(how, int):
             parts = stem.split(sep)
@@ -405,7 +435,7 @@ class DataLoader:
         return stem
 
 
-    def _extract(self, df: pl.DataFrame, metadata: FileMetadata) -> pl.DataFrame:
+    def _extract(self, df: pl.DataFrame, metadata: Metadata) -> pl.DataFrame:
         """
         Extract the essential columns from the DataFrame, cast them to Float64,
         handle optional retention of additional columns, drop nulls, and apply
@@ -419,12 +449,17 @@ class DataLoader:
             missing = [col for col in essential if col not in df.columns]
             log(f"Missing columns: {missing}", class_='NotFoundError')
 
-        if self.retain is None:
+        if self.keep is None:
             df = df.select([
                 pl.col(c).cast(pl.Float64, strict=False) for c in essential
             ])
         else:
-            df = df.select(essential + list(self.retain)).with_columns([
+            if isinstance(self.keep, bool):
+                self.keep = list(df.columns)
+            elif not isinstance(self.keep, list):
+                self.keep = [self.keep]
+                
+            df = df.select(essential + self.keep).with_columns([
                 pl.col(c).cast(pl.Float64, strict=False) for c in essential
             ])
             df = self._py_numeric_df(df)
@@ -440,9 +475,9 @@ class DataLoader:
             
         df = self._standname(df, self.id_col, self.t_col, self.x_col, self.y_col)
 
-        if self.kwargs.get('convert_spatial_to', None) not in (None, ""):
+        if self.kwargs.get('convert_spatialunits', None) not in (None, ""):
             df = self._convert_spatial(df, metadata)
-        if self.kwargs.get('convert_time_to', None) not in (None, ""):
+        if self.kwargs.get('convert_timeunits', None) not in (None, ""):
             df = self._convert_time(df, metadata)
          
         return df
@@ -560,8 +595,8 @@ class DataLoader:
         if image_data is not None:
             metadata.update(image_data.attrib)
 
-        metadata['spatialunits'] = spatialunits if self.kwargs.get('spatial_units', None) is None else self.kwargs.get('spatial_units')
-        metadata['timeunits'] = timeunits if self.kwargs.get('time_units', None) is None else self.kwargs.get('time_units')
+        metadata['spatialunits'] = spatialunits if self.kwargs.get('spatialunits', None) is None else self.kwargs.get('spatialunits')
+        metadata['timeunits'] = timeunits if self.kwargs.get('timeunits', None) is None else self.kwargs.get('timeunits')
         metadata['timeinterval'] = self._calculate_time_interval(df) if self.t_col in df.columns else float('nan')
         metadata['nframes'] = df[self.t_col].n_unique() if self.t_col in df.columns else None
         metadata['columns'] = df.columns
@@ -656,8 +691,8 @@ class DataLoader:
                 u = ''
             metadata[col] = u
 
-        metadata['spatialunits'] = metadata.get(self.x_col, '') if self.kwargs.get('spatial_units', None) is None else self.kwargs.get('spatial_units')
-        metadata['timeunits'] = metadata.get(self.t_col, '') if self.kwargs.get('time_units', None) is None else self.kwargs.get('time_units')
+        metadata['spatialunits'] = metadata.get(self.x_col, '') if self.kwargs.get('spatialunits', None) is None else self.kwargs.get('spatialunits')
+        metadata['timeunits'] = metadata.get(self.t_col, '') if self.kwargs.get('timeunits', None) is None else self.kwargs.get('timeunits')
         metadata['timeinterval'] = self._calculate_time_interval(df)
         metadata['nframes'] = df[self.t_col].n_unique()
         metadata['columns'] = column_names
@@ -762,21 +797,21 @@ class DataLoader:
     def _convert_spatial(
         self,
         df: pl.DataFrame,
-        metadata: FileMetadata,
+        metadata: Metadata,
     ) -> pl.DataFrame:
         if metadata.spatialunits in (None, ""):
-            log("No spatial units found in imported files. Please specify the spatial units using <spatial_unit = 'unit'>.", class_='DataLoaderWarning')
+            log("No spatial units found in imported files. Please specify the spatial units using <spatialunits = 'unit'>.", class_='DataLoaderWarning')
             return df
         
         from_unit = metadata.spatialunits
-        to_unit = self.kwargs.get('convert_spatial_to')
+        to_unit = self.kwargs.get('convert_spatialunits')
 
         if from_unit is None or to_unit is None:
             log(f"Unsupported spatial conversion: {from_unit} -> {to_unit}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
-        from_unit = get_alias(from_unit, SPATIAL_UNIT_ALIASES)
-        to_unit = get_alias(to_unit, SPATIAL_UNIT_ALIASES)
+        from_unit = get_alias(from_unit, SPATIALUNITS_ALIASES)
+        to_unit = get_alias(to_unit, SPATIALUNITS_ALIASES)
 
         if from_unit == to_unit:
             return df
@@ -803,22 +838,22 @@ class DataLoader:
     def _convert_time(
         self,
         df: pl.DataFrame,
-        metadata: FileMetadata,
+        metadata: Metadata,
     ) -> pl.DataFrame:
 
         if metadata.timeunits in (None, ""):
-            log("No time units found in imported files. Please specify the time units using <time_unit = 'unit'>.", class_='DataLoaderWarning')
+            log("No time units found in imported files. Please specify the time units using <timeunits = 'unit'>.", class_='DataLoaderWarning')
             return df
         
         from_unit = metadata.timeunits
-        to_unit = self.kwargs.get('convert_time_to')
+        to_unit = self.kwargs.get('convert_timeunits')
 
         if from_unit is None or to_unit is None:
             log(f"Unsupported time conversion: {from_unit} -> {to_unit}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
-        from_unit = get_alias(from_unit, TIME_UNIT_ALIASES)
-        to_unit = get_alias(to_unit, TIME_UNIT_ALIASES)
+        from_unit = get_alias(from_unit, TIMEUNITS_ALIASES)
+        to_unit = get_alias(to_unit, TIMEUNITS_ALIASES)
 
         if from_unit == to_unit:
             return df
@@ -844,10 +879,10 @@ class DataLoader:
     def _filter_metadata(
         self,
         metadata: Dict[str, dict],
-    ) -> Dict[str, FileMetadata]:
-        """Convert each reader's metadata mapping to a FileMetadata object."""
+    ) -> Dict[str, Metadata]:
+        """Convert each reader's metadata mapping to an Metadata object."""
         return {
-            file_name: FileMetadata(
+            file_name: Metadata(
                 spatialunits=meta.get('spatialunits'),
                 timeunits=meta.get('timeunits'),
                 timeinterval=meta.get('timeinterval'),

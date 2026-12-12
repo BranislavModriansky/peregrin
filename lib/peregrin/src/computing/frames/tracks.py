@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import polars as pl
+from typing import Optional
 
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
-from ..grouping import assign_track_uid
-from ..metadata import Metadata, resolve_timeinterval
+from ..frame_utils import assign_track_uid, resolve_timeinterval
 from ..metrics import MetricRegistry, build_subset
 from ..schemas import cast_categoricals, data_columns
 from ..settings import StatSettings
@@ -17,14 +17,14 @@ _EMPTY_DATA_MESSAGE = "Input DataFrame is empty. No computations performed."
 
 
 def compute_tracks(
-    data: pl.DataFrame,
     registry: MetricRegistry,
     settings: StatSettings,
-    metadata: Metadata | dict | None,
     bootstrap_config: BootstrapConfig,
+    timeinterval: Optional[float],
     *,
+    data: pl.DataFrame,
     subset: str | list[str] | tuple[str, ...] | set[str] | None = None,
-    **kwargs,
+    **_
 ) -> pl.DataFrame:
     """Compute per-track metrics from spot-level data."""
     if is_empty(data):
@@ -40,16 +40,8 @@ def compute_tracks(
     data = assign_track_uid(data)
     data = data.sort(["track_uid", "time_point"])
 
-    timeinterval = resolve_timeinterval(
-        data,
-        kwargs.get("metadata", metadata),
-    )
-    data = enrich_spots(
-        data,
-        timeinterval=timeinterval,
-        metadata=kwargs.get("metadata", metadata),
-        uid=kwargs.get("uid", "track_uid"),
-    )
+    timeinterval = resolve_timeinterval(data, timeinterval)
+    data = enrich_spots(data, timeinterval=timeinterval)
 
     stashed_columns = [
         column

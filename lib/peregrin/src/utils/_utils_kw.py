@@ -28,10 +28,11 @@ def map_aliases(kwargs: dict, aliases: dict) -> dict:
     # Build a reverse lookup: alias -> canonical name
     canonical = _reverse_lookup(aliases)
 
+    resolved_kwargs = {}
     for key, value in kwargs.items():
-        kwargs[canonical.get(key, key)] = value
+        resolved_kwargs[canonical.get(key, key)] = value
 
-    return kwargs
+    return resolved_kwargs
 
 
 def get_alias(key: str, aliases: dict) -> str:

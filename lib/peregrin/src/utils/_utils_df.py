@@ -91,7 +91,7 @@ def is_empty(data: pl.DataFrame | pl.Series | list | dict | str | None, *, detai
 
 
 def ensure_polars(df) -> pl.DataFrame:
-    """ Convert the :class:`InputMetadata` wrapper or a pandas DataFrame to a Polars DataFrame. """
+    """ Convert the :class:`Metadata` wrapper or a pandas DataFrame to a Polars DataFrame. """
     if isinstance(df, pl.DataFrame):
         return df
     if isinstance(df, pl.LazyFrame):

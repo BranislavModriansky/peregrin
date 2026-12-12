@@ -46,6 +46,7 @@ class Logger:
     ENDC      = '\033[0m'
     UNDERLINE = '\033[4m'
     STRIKETHR = '\033[9m'
+    BLINKING  = '\033[5m'
     BGBLACK   = '\033[40m'
     BGGREY    = '\033[100m'
     BGWHITE   = '\033[47m'
@@ -74,6 +75,7 @@ class Logger:
         'italic': lambda self, text: f'{self.ITALIC}{text}{self.ENDC}',
         'underline': lambda self, text: f'{self.UNDERLINE}{text}{self.ENDC}',
         'strikethrough': lambda self, text: f'{self.STRIKETHR}{text}{self.ENDC}',
+        'blinking': lambda self, text: f'{self.BLINKING}{text}{self.ENDC}',
         'bgblack': lambda self, text: f'{self.BGBLACK}{text}{self.ENDC}',
         'bggrey': lambda self, text: f'{self.BGGREY}{text}{self.ENDC}',
         'bgwhite': lambda self, text: f'{self.BGWHITE}{text}{self.ENDC}',
@@ -88,7 +90,7 @@ class Logger:
         'debug':    formats['grey'],
         'info':     formats['white'],
         'success':  formats['green'],
-        'warning': (formats['bold'], formats['yellow']),
+        'warning': (formats['bold'], formats['dimyellow']),
         'error':   (formats['bold'], formats['red']),
         'none':     formats['white'],
     })
