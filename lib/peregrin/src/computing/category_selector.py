@@ -20,16 +20,16 @@ def _check(data: pl.DataFrame, which: dict[str, list]) -> None:
             if val not in present:
                 log(f"Value '{val}' not found in column '{cat}'.", class_='CategorizerError')
 
-def _filter(data: pl.DataFrame, keep: dict[str, list]) -> pl.DataFrame:
+def _filter(data: pl.DataFrame, select: dict[str, list]) -> pl.DataFrame:
     """ Filter the data categories. """
-    for cat, vals in keep.items():
+    for cat, vals in select.items():
         try:
             data = data.filter(pl.col(cat).is_in(vals))
         except Exception as e:
             log(f"Error filtering data category '{cat}': {e}", class_='CategorizerError')
     return data
 
-def filter_categories(data: pl.DataFrame, keep: Optional[dict[str, list]] = None) -> pl.DataFrame:
+def select_categories(data: pl.DataFrame, select: Optional[dict[str, list]] = None) -> pl.DataFrame:
     """
     Categorize and optionally aggregate data.
 
@@ -38,7 +38,7 @@ def filter_categories(data: pl.DataFrame, keep: Optional[dict[str, list]] = None
     data : pl.DataFrame
         The input DataFrame to be categorized and aggregated
 
-    keep : dict[str, list], optional
+    select : dict[str, list], optional
         A dictionary specifying which values are to be retained for the respective columns. 
         
         *Example:*
@@ -46,11 +46,11 @@ def filter_categories(data: pl.DataFrame, keep: Optional[dict[str, list]] = None
     { <column>: list[<values>] }
     ```
     """
-    keep = keep if keep is not None else {}
+    select = select if select is not None else {}
 
-    _check(data, keep)
-    data = _filter(data, keep)
+    _check(data, select)
+    data = _filter(data, select)
 
     return data
 
-__all__ = ['filter_categories']
+__all__ = ['select_categories']

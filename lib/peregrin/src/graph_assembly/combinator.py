@@ -1,7 +1,7 @@
 from .formatter import GraphFormatter
 from ..messages import log
-from ..utils import get_aliases, is_empty, ensure_polars
-from ..data_handler import filter_categories
+from ..utils import map_aliases, is_empty, ensure_polars
+from ..computing import select_categories
 from typing import Literal, Callable, Optional
 
 import matplotlib.pyplot as plt
@@ -50,13 +50,13 @@ class Report:
             Whether to transpose the layout of the report figure.
         """
         data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         if is_empty(data):
             log("Input DataFrame is empty.", class_='EmptyDataError')
         
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
 
         builders = list(builders)
         for i, builder in enumerate(builders):

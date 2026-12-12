@@ -1,13 +1,13 @@
 from math import ceil
 from typing import Literal, Optional
 
-from ..data_compute import calc
+from ..computing import calculator as calc
 import polars as pl
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from .processor import balance_data
+from .preprocessor import balance_data
 
 
 

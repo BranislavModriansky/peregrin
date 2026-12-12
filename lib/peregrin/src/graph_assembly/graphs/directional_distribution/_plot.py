@@ -20,10 +20,9 @@ from ...painter import (
 )
 from ...params import GraphParams as GP
 from ...formatter import GraphFormatter
-from ....utils import get_aliases, ensure_polars, is_empty
+from ....utils import map_aliases, ensure_polars, is_empty
 from ....messages import log
-from ....data_handler import filter_categories
-from ....data_compute import calc
+from ....computing import calculator as calc, select_categories
 
 
 
@@ -122,7 +121,7 @@ class _DensMutual:
             return GraphFormatter(self)
         
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
 
         data = calc.equate(data, 'tracks', 'direction_mean')
 
@@ -180,7 +179,7 @@ class Line(_DensMutual):
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> GraphFormatter:
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
         angles, theta, kappa = self._graph_primer(data, categories)
 
         ax = self.kw.get('ax', None)
@@ -284,7 +283,7 @@ class Colormesh(_DensMutual):
         categories: Optional[dict[str, list[Any]]] = None,
         **kw
     ) -> Optional[GraphFormatter]:
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         angles, theta, kappa = self._graph_primer(data, categories)
 
@@ -390,13 +389,14 @@ class RoseChart:
     ) -> Optional[GraphFormatter]:
         self.figure = None
         data = ensure_polars(data).clone()
-        self.kw = get_aliases(kw, self.ALIASES)
+        # self.kw = map_aliases(kw, self.ALIASES)
+        self.kw = kw
 
         if is_empty(data):
             return GraphFormatter(self)
         
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
 
         weights = self.kw.get('weights', None)
         discretize = self.kw.get('discretize', None)

@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
-from ..messages import log
+from ...messages import log
 
 
 class HTTPStatusError(IOError):

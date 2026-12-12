@@ -9,13 +9,14 @@ from typing import Dict, List, Optional, Tuple
 from os import PathLike
 from concurrent.futures import ThreadPoolExecutor
 
-from ..messages import log
-from ..utils import get_aliases
-from ..data_compute import calc
+from ...messages import log
+from ...utils import get_alias, map_aliases
+from ...computing import calculator as calc
+from ...computing.units import SPATIAL_UNIT_ALIASES, TIME_UNIT_ALIASES
 import io
 
 
-from .metadata_manager import Input, InputMetadata
+from .metadata_manager import Input, InputMetadata, FileMetadata
 from .directory_reader import make_tree, FileTree, ensure_cached, is_remote
 
 
@@ -165,7 +166,7 @@ class DataLoader:
             A single DataFrame containing all loaded data, with condition and replicate labels assigned to each row.
         """
         self.retain = retain_cols if retain_cols is not None else kwargs.pop('retain', None)
-        self.kwargs = get_aliases(kwargs, self.KEYWORD_ALIASES)
+        self.kwargs = map_aliases(kwargs, self.KEYWORD_ALIASES)
 
         # Per-load metadata container
         self.metadata = InputMetadata()
@@ -207,11 +208,24 @@ class DataLoader:
         self._prefetch([fp for _, fp in leaves if is_remote(fp)])
 
         records = []
+        file_metadata = {}
+        ignore_metadata = self.kwargs.get('ignore_metadata', False)
         for labels, filepath in leaves:
-            df, metadata = self._read_file(filepath)
-            if not self.kwargs.get('ignore_metadata', False):
-                self.metadata._update(self._filter_metadata(metadata))
-            df = self._extract(df)
+            df, raw_metadata = self._read_file(filepath)
+            per_file_metadata = self._filter_metadata(raw_metadata)
+            if ignore_metadata:
+                active_metadata = FileMetadata(
+                    spatialunits=self.kwargs.get('spatial_units'),
+                    timeunits=self.kwargs.get('time_units'),
+                    columns=set(df.columns),
+                )
+            else:
+                file_metadata.update(per_file_metadata)
+                active_metadata = next(
+                    iter(per_file_metadata.values()),
+                    FileMetadata(),
+                )
+            df = self._extract(df, active_metadata)
 
             df = df.with_columns([
                 pl.lit(label).alias(cat)
@@ -220,6 +234,7 @@ class DataLoader:
 
             records.append(df)
 
+        self.metadata = InputMetadata(file_metadata=file_metadata)
         result = self._merge(records, used_categories)
         result = calc.assign_track_uid(result)
 
@@ -390,7 +405,7 @@ class DataLoader:
         return stem
 
 
-    def _extract(self, df: pl.DataFrame) -> pl.DataFrame:
+    def _extract(self, df: pl.DataFrame, metadata: FileMetadata) -> pl.DataFrame:
         """
         Extract the essential columns from the DataFrame, cast them to Float64,
         handle optional retention of additional columns, drop nulls, and apply
@@ -426,9 +441,9 @@ class DataLoader:
         df = self._standname(df, self.id_col, self.t_col, self.x_col, self.y_col)
 
         if self.kwargs.get('convert_spatial_to', None) not in (None, ""):
-            df = self._convert_spatial(df)
+            df = self._convert_spatial(df, metadata)
         if self.kwargs.get('convert_time_to', None) not in (None, ""):
-            df = self._convert_time(df)
+            df = self._convert_time(df, metadata)
          
         return df
 
@@ -551,10 +566,6 @@ class DataLoader:
         metadata['nframes'] = df[self.t_col].n_unique() if self.t_col in df.columns else None
         metadata['columns'] = df.columns
 
-        self.timeunits = metadata['timeunits']
-        self.spatialunits = metadata['spatialunits']
-        self.timeinterval = metadata['timeinterval']
-
         return df, {op.basename(str(filepath)): metadata}
 
     def _read_table(self, filepath, ext, *, metadata_row_index=2, skiprows=4,
@@ -650,10 +661,6 @@ class DataLoader:
         metadata['timeinterval'] = self._calculate_time_interval(df)
         metadata['nframes'] = df[self.t_col].n_unique()
         metadata['columns'] = column_names
-
-        self.timeunits = metadata['timeunits']
-        self.spatialunits = metadata['spatialunits']
-        self.timeinterval = metadata['timeinterval']
 
         return metadata
 
@@ -752,92 +759,103 @@ class DataLoader:
         return df.rename({id_col: 'track_id', t_col: 'time_point', x_col: 'x_coordinate', y_col: 'y_coordinate'})
 
 
-    def _convert_spatial(self, df: pl.DataFrame) -> pl.DataFrame:
-        if self.spatialunits in (None, ""):
+    def _convert_spatial(
+        self,
+        df: pl.DataFrame,
+        metadata: FileMetadata,
+    ) -> pl.DataFrame:
+        if metadata.spatialunits in (None, ""):
             log("No spatial units found in imported files. Please specify the spatial units using <spatial_unit = 'unit'>.", class_='DataLoaderWarning')
             return df
         
-        temp_args = get_aliases(
-            {'from': self.spatialunits, 'to': self.kwargs.get('convert_spatial_to')},
-            self.metadata.UNIT_ALIASES
-        )
-        from_unit = temp_args['from']
-        to_unit = temp_args['to']
+        from_unit = metadata.spatialunits
+        to_unit = self.kwargs.get('convert_spatial_to')
 
         if from_unit is None or to_unit is None:
-            log(f"Unsupported spatial conversion: {self.spatialunits} -> {self.kwargs.get('convert_spatial_to')}. Skipping conversion.", class_='DataLoaderWarning')
+            log(f"Unsupported spatial conversion: {from_unit} -> {to_unit}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
-        from_unit = self.metadata._get_alias(from_unit)
-        to_unit = self.metadata._get_alias(to_unit)
+        from_unit = get_alias(from_unit, SPATIAL_UNIT_ALIASES)
+        to_unit = get_alias(to_unit, SPATIAL_UNIT_ALIASES)
 
         if from_unit == to_unit:
             return df
 
-        factor = calc.UNIT_TO_MICRONS[from_unit] / calc.UNIT_TO_MICRONS[to_unit]
+        factor = calc.get_unit_conversion_factor(from_unit, to_unit)
+        if factor is None:
+            log(
+                f"Unsupported spatial conversion: {from_unit} -> {to_unit}. "
+                "Skipping conversion.",
+                class_='DataLoaderWarning',
+            )
+            return df
 
         df = df.with_columns([
             (pl.col("x_coordinate") * factor).alias("x_coordinate"),
             (pl.col("y_coordinate") * factor).alias("y_coordinate"),
         ])
 
-        self.metadata['spatialunits'] = to_unit
+        metadata.spatialunits = to_unit
 
         return df
     
 
-    def _convert_time(self, df: pl.DataFrame) -> pl.DataFrame:
+    def _convert_time(
+        self,
+        df: pl.DataFrame,
+        metadata: FileMetadata,
+    ) -> pl.DataFrame:
 
-        if self.timeunits in (None, ""):
+        if metadata.timeunits in (None, ""):
             log("No time units found in imported files. Please specify the time units using <time_unit = 'unit'>.", class_='DataLoaderWarning')
             return df
         
-        temp_args = get_aliases(
-            {'from': self.timeunits, 'to': self.kwargs.get('convert_time_to')},
-            self.metadata.UNIT_ALIASES
-        )
-        from_unit = temp_args['from']
-        to_unit = temp_args['to']
+        from_unit = metadata.timeunits
+        to_unit = self.kwargs.get('convert_time_to')
 
         if from_unit is None or to_unit is None:
-            log(f"Unsupported time conversion: {self.timeunits} -> {self.kwargs.get('convert_time_to')}. Skipping conversion.", class_='DataLoaderWarning')
+            log(f"Unsupported time conversion: {from_unit} -> {to_unit}. Skipping conversion.", class_='DataLoaderWarning')
             return df
 
-        from_unit = self.metadata._get_alias(from_unit)
-        to_unit = self.metadata._get_alias(to_unit)
+        from_unit = get_alias(from_unit, TIME_UNIT_ALIASES)
+        to_unit = get_alias(to_unit, TIME_UNIT_ALIASES)
 
         if from_unit == to_unit:
             return df
 
-        factor = calc.UNIT_TO_SECONDS[from_unit] / calc.UNIT_TO_SECONDS[to_unit]
+        factor = calc.get_unit_conversion_factor(from_unit, to_unit)
+        if factor is None:
+            log(
+                f"Unsupported time conversion: {from_unit} -> {to_unit}. "
+                "Skipping conversion.",
+                class_='DataLoaderWarning',
+            )
+            return df
 
         df = df.with_columns((pl.col("time_point") * factor).alias("time_point"))
 
-        self.metadata['timeinterval'] = self.timeinterval * factor
-        self.metadata['timeunits'] = to_unit
+        if metadata.timeinterval is not None:
+            metadata.timeinterval *= factor
+        metadata.timeunits = to_unit
 
         return df
     
 
-    def _filter_metadata(self, metadata: Dict[str, dict]) -> Dict[str, dict]:
-        """
-        Keep only the essential column units (id/t/x/y) plus any `retain`
-        columns, alongside the special summary keys.
-        """
-        keep_cols = [self.id_col, self.t_col, self.x_col, self.y_col]
-        if self.retain:
-            keep_cols += list(self.retain)
-
-        special_keys = ['spatialunits', 'timeunits', 'timeinterval', 'nframes', 'columns']
-
-        filtered = {}
-        for file_name, meta in metadata.items():
-            new_meta = {col: meta[col] for col in keep_cols if col in meta}
-            for k in special_keys:
-                if k in meta:
-                    new_meta[k] = meta[k]
-            filtered[file_name] = new_meta
-        return filtered
+    def _filter_metadata(
+        self,
+        metadata: Dict[str, dict],
+    ) -> Dict[str, FileMetadata]:
+        """Convert each reader's metadata mapping to a FileMetadata object."""
+        return {
+            file_name: FileMetadata(
+                spatialunits=meta.get('spatialunits'),
+                timeunits=meta.get('timeunits'),
+                timeinterval=meta.get('timeinterval'),
+                nframes=meta.get('nframes'),
+                columns=set(meta.get('columns') or ()),
+            )
+            for file_name, meta in metadata.items()
+        }
 
 
 load_data = DataLoader().load_data

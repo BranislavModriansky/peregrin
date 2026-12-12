@@ -14,7 +14,7 @@ import matplotlib.colors as mcolors
 
 import warnings
 
-from ..utils import get_aliases
+from ..utils import map_aliases
 from .painter import Dyes, retrieve_cmap
 
 
@@ -75,7 +75,7 @@ class GraphFormatter:
         how: str | Path = 'figure.png',
         **kw
     ) -> None:
-        kw = get_aliases(kw, {'fmt': ['fileformat', 'format', 'filetype', 'type', 'extension', 'ext']})
+        kw = map_aliases(kw, {'fmt': ['fileformat', 'format', 'filetype', 'type', 'extension', 'ext']})
 
         if not isinstance(how, str):
             how = str(how)
@@ -146,7 +146,7 @@ class GraphFormatter:
         if not hasattr(self.builder, 'animate'):
             raise NotImplementedError("Animation unavailable for this graph.")
 
-        kw = get_aliases(kw, {'frame_format': ['frame_fmt', 'embed_format']})
+        kw = map_aliases(kw, {'frame_format': ['frame_fmt', 'embed_format']})
         supported_formats = ('jpeg', 'png', 'tiff', 'svg')
 
         embed_limit = kw.get('embed_limit', 100.0)

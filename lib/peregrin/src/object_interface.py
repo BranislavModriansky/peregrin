@@ -1,24 +1,18 @@
 from __future__ import annotations
 
 from .utils import is_empty
-from .data_compute import Calc
+from .computing import Calculator
 
 import polars as pl
 from typing import Any, Callable, Literal, Optional
 
 
 
-class DataObject(Calc):
-    """ An intuitive interface built over :class:`Calc`. """
-
-    inferential_error: Optional[bool] = False
-    bootstrap_ci: Optional[bool] = False
-    bootstrap_ci_method: Optional[str] = "BCa"
-    ci_confidence: Optional[float] = 0.95
-    bootstrap_resamples: Optional[int] = 1000
-    ci_statistic: Optional[str] = "mean"
+class DataObject(Calculator):
+    """ An intuitive interface built over :class:`Calculator`. """
 
     def __init__(self) -> None:
+        super().__init__()
         self.spots_df: Optional[pl.DataFrame] = None
         self.tracks_df: Optional[pl.DataFrame] = None
         self.timepoints_df: Optional[pl.DataFrame] = None
@@ -106,8 +100,8 @@ class DataObject(Calc):
         if self.spots_df is None:
             return f"<DataObject: empty, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
         else:
-            from .data_compute import calc
-            categories = [cat for cat in self.spots_df.columns if cat in calc.DEFAULT_CATEGORIES]
+            from ._data_compute import calculator as calc
+            categories = calc.category_columns(self.spots_df)
             return f"<DataObject: bytes={self.spots_df.estimated_size()}, height={self.spots_df.height}, width={self.spots_df.width}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
 
 
@@ -329,15 +323,15 @@ class DataObject(Calc):
 
 
     def plot_directional_distribution_line(self, track_data: pl.DataFrame = None, **kw):
-            """Plot the von Mises PDF as an area plot from the stored Spots_df."""
-            from .graph_assembly.graphs.directional_distribution import plot_line
-    
-            get_func = kw.pop('get_func', False)
-            if get_func:
-                return plot_line
-    
-            data = track_data if track_data is not None else self.spots_df
-            return plot_line(data, **kw)
+        """Plot the von Mises PDF as an area plot from the stored Spots_df."""
+        from .graph_assembly.graphs.directional_distribution import plot_line
+
+        get_func = kw.pop('get_func', False)
+        if get_func:
+            return plot_line
+
+        data = track_data or self.spots_df
+        return plot_line(data, **kw)
     
 
     def plot_directional_distribution_colormesh(self, track_data: pl.DataFrame = None, **kw):
@@ -348,7 +342,7 @@ class DataObject(Calc):
         if get_func:
             return plot_colormesh
 
-        data = track_data if track_data is not None else self.spots_df
+        data = track_data or self.spots_df
         return plot_colormesh(data, **kw)
 
 
@@ -360,7 +354,7 @@ class DataObject(Calc):
         if get_func:
             return plot_rosechart
 
-        data = track_data if track_data is not None else self.spots_df
+        data = track_data or self.spots_df
         return plot_rosechart(data, **kw)
 
 
@@ -396,7 +390,7 @@ class DataObject(Calc):
         **kw
     ):
         from .graph_assembly.graphs.categories import superviolins
-        data = track_data if track_data is not None else self.spots_df
+        data = track_data or self.spots_df
         return superviolins(data, metric, stats, substats, categories, **kw)
 
 create_object = DataObject()

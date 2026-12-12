@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys
-import subprocess
+
 import numpy as np
 import polars as pl
 import pytest
@@ -8,55 +8,48 @@ import pytest
 lib = Path(__file__).resolve().parents[1] / "lib"
 sys.path[:0] = [str(lib), str(lib / "peregrin")]
 
-from peregrin import compute_spots, compute_tracks, compute_timepoints, compute_timelags
-from peregrin.data import load_exemplary
-from peregrin.src.data_compute import Calc
+from peregrin import Calculator, calculator
+from peregrin.src.data_handling.input.metadata_manager import Input, InputMetadata
 
 
-@pytest.fixture(scope="module")
-def example_data():
-    return load_exemplary("b_cells")
-
-
-@pytest.fixture(scope="module")
-def spots(example_data):
-    return compute_spots(example_data)
-
-
-@pytest.fixture(scope="module")
-def enriched_spots(example_data):
-    return compute_spots(example_data, enriched=True)
-
-
-@pytest.fixture(scope="module")
-def representative_spots(enriched_spots):
-    category_columns = ["set", "subset", "group"]
-    selected_tracks = (
-        enriched_spots.select(category_columns + ["track_uid"])
-        .unique(maintain_order=True)
-        .group_by(category_columns, maintain_order=True)
-        .head(2)
-        .select("track_uid")
-        .unique()
-    )
-    return (
-        enriched_spots.join(selected_tracks, on="track_uid", how="inner")
-        .filter(pl.col("frame") < 8)
+@pytest.fixture
+def trajectories():
+    return pl.DataFrame(
+        {
+            "set": ["sample"] * 6,
+            "group": ["horizontal"] * 3 + ["vertical"] * 3,
+            "track_id": [1, 1, 1, 2, 2, 2],
+            "time_point": [0.0, 1.0, 2.0] * 2,
+            "x_coordinate": [0.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+            "y_coordinate": [0.0, 0.0, 0.0, 0.0, 1.0, 2.0],
+        }
     )
 
 
 @pytest.fixture
-def calculator(spots):
-    calc = Calc()
-    calc.DEFAULT_CATEGORIES = [
-        column for column in calc.DEFAULT_CATEGORIES if column in spots.columns
-    ]
-    return calc
+def input_with_metadata(trajectories):
+    metadata = InputMetadata(
+        timeinterval=2.0,
+        nframes=3,
+        timeunits="s",
+        spatialunits="μm",
+        columns=set(trajectories.columns),
+    )
+    return Input(trajectories, metadata)
 
 
-def test_compute_spots_assigns_dense_frames_and_step_metrics(example_data, spots):
-    assert spots.height == example_data.height
-    assert {
+def test_spots_reads_input_metadata_and_computes_per_step_metrics(
+    input_with_metadata,
+):
+    calc = Calculator()
+
+    spots = calc.spots(input_with_metadata, enriched=True)
+
+    assert isinstance(spots, pl.DataFrame)
+    assert spots.height == 6
+    expected_spot_columns = {
+        "set",
+        "group",
         "track_id",
         "track_uid",
         "frame",
@@ -65,51 +58,51 @@ def test_compute_spots_assigns_dense_frames_and_step_metrics(example_data, spots
         "y_coordinate",
         "distance",
         "direction",
-    }.issubset(spots.columns)
-
-    per_track = spots.group_by("track_uid").agg(
-        pl.col("frame").min().alias("first_frame"),
-        pl.col("frame").n_unique().alias("unique_frames"),
-        pl.col("time_point").n_unique().alias("unique_times"),
-    )
-    assert (per_track["first_frame"] == 0).all()
-    assert (per_track["unique_frames"] == per_track["unique_times"]).all()
-
-    first_steps = spots.filter(pl.col("frame") == 0)
-    assert first_steps["track_uid"].n_unique() == per_track.height
-    assert first_steps["distance"].null_count() == per_track.height
-    assert first_steps["direction"].null_count() == per_track.height
-    assert spots.filter(pl.col("frame") > 0)["distance"].drop_nulls().len() > 0
-
-
-def test_compute_spots_enriched_adds_cumulative_metrics(spots, enriched_spots):
-    assert enriched_spots.height == spots.height
-    assert {
         "cum_track_length",
         "cum_track_displacement",
+        "cum_greatest_distance",
+        "cum_straightness",
         "cum_directionality",
         "cum_speed_mean",
         "cum_mean_straight_line_speed",
         "cum_forward_progression_linearity",
+        "directional_change",
         "cum_sum_directional_change",
         "cum_mean_directional_change",
-    }.issubset(enriched_spots.columns)
-    assert "cum_track_length" not in spots.columns
+        "cum_mean_directional_change_rate",
+        "cum_direction_mean",
+        "cum_direction_var",
+        "instantaneous_speed",
+    }
+    assert expected_spot_columns.issubset(spots.columns)
+    assert calc.timeinterval == pytest.approx(2.0)
+    assert calc.nframes == 3
+    assert calc.timeunits == "s"
+    assert calc.spatialunits == "μm"
 
-    final_lengths = enriched_spots.group_by("track_uid").agg(
-        pl.col("cum_track_length").last().alias("length")
-    )["length"].drop_nulls()
-    assert final_lengths.len() == enriched_spots["track_uid"].n_unique()
-    assert (final_lengths >= 0).all()
+    first_steps = spots.filter(pl.col("frame") == 0)
+    assert first_steps.height == 2
+    assert first_steps["distance"].null_count() == 2
+    assert spots.filter(pl.col("frame") > 0)["distance"].to_list() == [1.0] * 4
+    assert spots.filter(pl.col("frame") > 0)["instantaneous_speed"].to_list() == [
+        0.5
+    ] * 4
 
 
-def test_compute_tracks_returns_documented_metrics_and_consistent_aggregates(spots, enriched_spots, representative_spots):
-    tracks = compute_tracks(enriched_spots)
-    expected_metrics = {
+def test_track_uid_and_track_metrics_are_computed_by_calculator(trajectories):
+    calc = Calculator()
+    assigned = calc.assign_track_uid(trajectories)
+    spots = calc.spots(trajectories)
+
+    assert assigned["track_uid"].n_unique() == 2
+    all_tracks = calc.tracks(spots)
+    expected_track_columns = {
+        "set",
+        "group",
         "track_id",
         "track_uid",
-        "x_location",
         "y_location",
+        "x_location",
         "track_length",
         "track_displacement",
         "directionality",
@@ -130,151 +123,115 @@ def test_compute_tracks_returns_documented_metrics_and_consistent_aggregates(spo
         "mean_directional_change",
         "mean_directional_change_rate",
     }
-    assert expected_metrics.issubset(tracks.columns)
-    assert tracks.height == spots["track_uid"].n_unique()
-    assert tracks["track_uid"].n_unique() == tracks.height
+    assert expected_track_columns.issubset(all_tracks.columns)
 
-    spot_lengths = spots.group_by("track_uid").agg(
-        pl.col("distance").sum().alias("spot_track_length")
-    )
-    length_comparison = tracks.join(spot_lengths, on="track_uid")
-    max_length_error = length_comparison.select(
-        (pl.col("track_length") - pl.col("spot_track_length")).abs().max()
-    ).item()
-    assert max_length_error == pytest.approx(0)
+    tracks = calc.tracks(spots, subset="directionality")
 
-    max_directionality_error = tracks.select(
-        (
-            pl.col("directionality")
-            - pl.col("track_displacement") / pl.col("track_length")
-        )
-        .abs()
-        .max()
-    ).item()
-    assert max_directionality_error == pytest.approx(0, abs=1e-10)
-    assert tracks.select(
-        (
-            pl.col("track_end_frame") - pl.col("track_start_frame") + 1
-            == pl.col("track_points")
-        ).all()
-    ).item()
-
-    speeds = compute_tracks(representative_spots, subset="speed")
+    assert tracks.height == 2
     assert {
-        "speed_min",
-        "speed_max",
-        "speed_mean",
-        "speed_sd",
-        "speed_median",
-    }.issubset(speeds.columns)
-    assert "track_length" not in speeds.columns
-
-    directionality = compute_tracks(representative_spots, subset=["directionality"])
-    assert {"track_length", "track_displacement", "directionality"}.issubset(
-        directionality.columns
-    )
-
-    straightness = compute_tracks(representative_spots, subset=["straightness"])
-    assert {"track_length", "greatest_distance", "straightness"}.issubset(
-        straightness.columns
-    )
-
-
-def test_compute_timepoints_supports_metric_subsets_and_grouping_levels(representative_spots):
-    timepoints = compute_timepoints(
-        representative_spots,
-        subset=["cum_track_length", "instantaneous_speed", "tracks_contributing"],
-        grouping_level="highest",
-    )
-    assert {
-        "grouping_level",
         "set",
+        "group",
+        "track_id",
+        "track_uid",
+        "track_length",
+        "track_displacement",
+        "directionality",
+    }.issubset(tracks.columns)
+    assert "speed_mean" not in tracks.columns
+    assert tracks["track_length"].to_list() == [2.0, 2.0]
+    assert tracks["track_displacement"].to_list() == [2.0, 2.0]
+    assert tracks["directionality"].to_list() == [1.0, 1.0]
+
+
+def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
+    input_with_metadata,
+):
+    calc = Calculator()
+    spots = calc.spots(input_with_metadata, enriched=True)
+
+    all_timepoints = calc.timepoints(spots, grouping_level="set")
+    linear_timepoint_metrics = (
+        "cum_track_length",
+        "cum_track_displacement",
+        "cum_greatest_distance",
+        "cum_straightness",
+        "cum_directionality",
+        "instantaneous_speed",
+        "cum_speed_mean",
+        "cum_mean_straight_line_speed",
+        "cum_forward_progression_linearity",
+        "cum_sum_directional_change",
+        "cum_mean_directional_change",
+    )
+    descriptive_statistics = ("min", "max", "mean", "median", "sd")
+    expected_timepoint_columns = {
+        "set",
+        "grouping_level",
         "time_point",
         "frame",
         "tracks_contributing",
-    }.issubset(timepoints.columns)
-    assert {
-        f"cum_track_length_{stat}"
-        for stat in ("min", "max", "mean", "median", "sd")
-    }.issubset(timepoints.columns)
-    assert {
-        f"instantaneous_speed_{stat}"
-        for stat in ("min", "max", "mean", "median", "sd")
-    }.issubset(timepoints.columns)
-    assert "cum_track_displacement_mean" not in timepoints.columns
-    assert set(timepoints["grouping_level"].cast(pl.String).unique().to_list()) == {
-        "set"
+        *(
+            f"{metric}_{statistic}"
+            for metric in linear_timepoint_metrics
+            for statistic in descriptive_statistics
+        ),
+        "cum_direction_mean_mean",
+        "cum_direction_mean_var",
+        "instantaneous_direction_mean",
+        "instantaneous_direction_var",
     }
-    assert (timepoints["tracks_contributing"] > 0).all()
+    assert expected_timepoint_columns.issubset(all_timepoints.columns)
 
-    multiple_levels = compute_timepoints(
-        representative_spots,
-        subset=["tracks_contributing"],
-        grouping_level=[0, 1],
+    timepoints = calc.timepoints(
+        spots,
+        subset=["instantaneous_speed", "tracks_contributing"],
+        grouping_level="set",
     )
-    assert set(
-        multiple_levels["grouping_level"].cast(pl.String).unique().to_list()
-    ) == {"group", "subset"}
-
-
-@pytest.mark.parametrize(
-    ("grouping_level", "expected_level", "expected_categories"),
-    [
-        ("highest", "set", {"set"}),
-        ("lowest", "subset", {"subset", "set"}),
-        (0, "group", {"group", "subset", "set"}),
-        (1, "subset", {"subset", "set"}),
-        (2, "set", {"set"}),
-        ("group", "group", {"group", "subset", "set"}),
-        ("subset", "subset", {"subset", "set"}),
-        ("set", "set", {"set"}),
-    ],
-)
-def test_compute_timepoints_supports_grouping_level_names_and_indices(
-    representative_spots, grouping_level, expected_level, expected_categories
-):
-    result = compute_timepoints(
-        representative_spots,
-        subset=["tracks_contributing"],
-        grouping_level=grouping_level,
-    )
-
-    assert set(result["grouping_level"].cast(pl.String).unique().to_list()) == {
-        expected_level
-    }
-    assert expected_categories.issubset(result.columns)
-    assert result.height > 0
-    assert (result["tracks_contributing"] > 0).all()
-
-
-def test_compute_timepoints_supports_multiple_grouping_levels(representative_spots):
-    result = compute_timepoints(
-        representative_spots,
-        subset=["tracks_contributing"],
-        grouping_level=[0, 2],
-    )
-
-    assert set(result["grouping_level"].cast(pl.String).unique().to_list()) == {
-        "group",
+    assert {
         "set",
-    }
-    assert {"group", "subset", "set"}.issubset(result.columns)
-
-
-def test_compute_timelags_reports_msd_pair_counts_and_turning_statistics(representative_spots):
-    timelags = compute_timelags(
-        representative_spots,
-        subset=[
-            "MSD",
-            "tracks_contributing",
-            "position_pairs_contributing",
-            "directional_change",
-        ],
-        grouping_level="highest",
-    )
-    assert {
         "grouping_level",
+        "time_point",
+        "frame",
+        "instantaneous_speed_min",
+        "instantaneous_speed_max",
+        "instantaneous_speed_mean",
+        "instantaneous_speed_median",
+        "instantaneous_speed_sd",
+        "tracks_contributing",
+    }.issubset(timepoints.columns)
+    at_second_frame = timepoints.filter(pl.col("frame") == 1)
+    assert at_second_frame.height == 1
+    assert at_second_frame["instantaneous_speed_mean"].item() == pytest.approx(0.5)
+    assert at_second_frame["tracks_contributing"].item() == 2
+
+    timelags = calc.timelags(
+        spots,
+        subset=["MSD", "tracks_contributing", "position_pairs_contributing"],
+        grouping_level="set",
+    )
+    assert {
         "set",
+        "grouping_level",
+        "frame_lag",
+        "time_lag",
+        "MSD",
+        "MSD_min",
+        "MSD_max",
+        "MSD_sd",
+        "tracks_contributing",
+        "position_pairs_contributing",
+    }.issubset(timelags.columns)
+    first_lag = timelags.filter(pl.col("frame_lag") == 1)
+    assert first_lag.height == 1
+    assert first_lag["time_lag"].item() == pytest.approx(2.0)
+    assert first_lag["MSD"].item() == pytest.approx(1.0)
+    assert first_lag["tracks_contributing"].item() == 2
+    assert first_lag["position_pairs_contributing"].item() == 4
+
+    all_timelags = calc.timelags(spots, grouping_level="set")
+    assert {
+        "set",
+        "grouping_level",
         "frame_lag",
         "time_lag",
         "MSD",
@@ -285,186 +242,136 @@ def test_compute_timelags_reports_msd_pair_counts_and_turning_statistics(represe
         "position_pairs_contributing",
         "directional_change_mean",
         "directional_change_var",
-    }.issubset(timelags.columns)
-    assert (timelags["frame_lag"] > 0).all()
-    assert (timelags["time_lag"] > 0).all()
-    assert (timelags["position_pairs_contributing"] > 0).all()
-
-    assert timelags.select(
-        (
-            (pl.col("MSD_min") <= pl.col("MSD"))
-            & (pl.col("MSD") <= pl.col("MSD_max"))
-        ).all()
-    ).item()
-    variances = timelags["directional_change_var"].drop_nulls().to_numpy()
-    assert np.all(np.isfinite(variances))
-    assert np.all((variances >= 0) & (variances <= 1))
-
-    lag_steps = timelags.select(
-        (pl.col("time_lag") / pl.col("frame_lag")).unique()
-    ).to_series()
-    assert lag_steps.len() == 1
+    }.issubset(all_timelags.columns)
 
 
-@pytest.mark.parametrize(
-    ("grouping_level", "expected_level", "expected_categories"),
-    [
-        ("highest", "set", {"set"}),
-        ("lowest", "subset", {"subset", "set"}),
-        (0, "group", {"group", "subset", "set"}),
-        (1, "subset", {"subset", "set"}),
-        (2, "set", {"set"}),
-        ("group", "group", {"group", "subset", "set"}),
-        ("subset", "subset", {"subset", "set"}),
-        ("set", "set", {"set"}),
-    ],
-)
-def test_compute_timelags_supports_grouping_level_names_and_indices(
-    representative_spots, grouping_level, expected_level, expected_categories
-):
-    result = compute_timelags(
-        representative_spots,
-        subset=["position_pairs_contributing"],
-        grouping_level=grouping_level,
+def test_equate_computes_requested_track_metrics_from_raw_data(trajectories):
+    tracks = Calculator().equate(
+        trajectories,
+        to="tracks",
+        subset="track_length",
     )
 
-    assert set(result["grouping_level"].cast(pl.String).unique().to_list()) == {
-        expected_level
-    }
-    assert expected_categories.issubset(result.columns)
-    assert result.height > 0
-    assert (result["position_pairs_contributing"] > 0).all()
+    assert tracks.height == 2
+    assert tracks["track_length"].to_list() == [2.0, 2.0]
 
 
-def test_compute_timelags_supports_multiple_grouping_levels(representative_spots):
-    result = compute_timelags(
-        representative_spots,
-        subset=["position_pairs_contributing"],
-        grouping_level=[0, 2],
-    )
-
-    assert set(result["grouping_level"].cast(pl.String).unique().to_list()) == {
-        "group",
-        "set",
-    }
-    assert {"group", "subset", "set"}.issubset(result.columns)
-
-
-def test_calc_statistical_defaults_and_per_call_alias_overrides(calculator, representative_spots):
-    configured = Calc(
+def test_timepoint_and_timelag_outputs_include_error_columns(input_with_metadata):
+    calc = Calculator(
         inferential_error=True,
-        bootstrap_ci=False,
-        ci_confidence=0.75,
-        ci_statistic="median",
-        bootstrap_resamples=80,
+        bootstrap_ci=True,
+        ci_confidence=0.8,
+        bootstrap_resamples=32,
         bootstrap_ci_method="percentile",
     )
-    configured.DEFAULT_CATEGORIES = calculator.DEFAULT_CATEGORIES
+    spots = calc.spots(input_with_metadata, enriched=True)
 
-    defaults = configured._stats_configuration()
-    assert defaults.inferential_error is True
-    assert defaults.bootstrap_ci is False
-    assert defaults.ci_confidence == pytest.approx(0.75)
-    assert defaults.ci_statistic is np.median
-    assert defaults.bootstrap_resamples == 80
-    assert defaults.bootstrap_ci_method == "percentile"
-
-    default_result = configured.timepoints(
-        representative_spots,
-        subset=["cum_track_length"],
-        grouping_level="highest",
+    timepoints = calc.timepoints(
+        spots,
+        subset="cum_track_length",
+        grouping_level="set",
     )
-    assert "cum_track_length_sem" in default_result.columns
-    assert not any("_ci" in column for column in default_result.columns)
+    assert {
+        "set",
+        "grouping_level",
+        "time_point",
+        "frame",
+        "cum_track_length_min",
+        "cum_track_length_max",
+        "cum_track_length_mean",
+        "cum_track_length_median",
+        "cum_track_length_sd",
+        "cum_track_length_sem",
+        "cum_track_length_mean_ci80_low",
+        "cum_track_length_mean_ci80_high",
+    }.issubset(timepoints.columns)
 
-    overridden = configured.timepoints(
-        representative_spots,
-        subset=["cum_track_length"],
-        grouping_level="highest",
-        sem=False,
-        ci=True,
-        confidence=90,
-        ci_resamples=64,
-        ci_method="basic",
-        ci_stat="mean",
+    timelags = calc.timelags(
+        spots,
+        subset="MSD",
+        grouping_level="set",
     )
-    assert "cum_track_length_sem" not in overridden.columns
-    assert "cum_track_length_mean_ci90_low" in overridden.columns
-    assert "cum_track_length_mean_ci90_high" in overridden.columns
-    assert configured._ci_method_used == "basic"
-
-    low = overridden["cum_track_length_mean_ci90_low"].drop_nulls().to_numpy()
-    high = overridden["cum_track_length_mean_ci90_high"].drop_nulls().to_numpy()
-    finite_bounds = np.isfinite(low) & np.isfinite(high)
-    assert finite_bounds.any()
-    assert np.all(low[finite_bounds] <= high[finite_bounds])
-
-    unchanged_defaults = configured._stats_configuration()
-    assert unchanged_defaults.inferential_error is True
-    assert unchanged_defaults.bootstrap_ci is False
-    assert unchanged_defaults.ci_confidence == pytest.approx(0.75)
-    assert unchanged_defaults.ci_statistic is np.median
-    assert unchanged_defaults.bootstrap_resamples == 80
-    assert unchanged_defaults.bootstrap_ci_method == "percentile"
+    assert {
+        "set",
+        "grouping_level",
+        "frame_lag",
+        "time_lag",
+        "MSD",
+        "MSD_min",
+        "MSD_max",
+        "MSD_sd",
+        "MSD_sem",
+        "MSD_ci80_low",
+        "MSD_ci80_high",
+    }.issubset(timelags.columns)
 
 
-def test_calc_timelags_applies_sem_and_bootstrap_options(calculator, representative_spots):
-    result = calculator.timelags(
-        representative_spots,
-        subset=["MSD"],
-        grouping_level="highest",
-        sem=True,
-        ci=True,
-        confidence=0.8,
-        ci_resamples=64,
-        ci_method="percentile",
+def test_metadata_properties_and_unit_helpers_preserve_values():
+    calc = Calculator()
+    calc.timeinterval = 2.0
+    calc.nframes = 3
+    calc.timeunits = "sec"
+    calc.spatialunits = "micrometer"
+
+    assert (calc.timeinterval, calc.nframes, calc.timeunits, calc.spatialunits) == (
+        2.0,
+        3,
+        "s",
+        "μm",
     )
-    assert "MSD_sem" in result.columns
-    assert "MSD_ci80_low" in result.columns
-    assert "MSD_ci80_high" in result.columns
-    assert calculator._ci_method_used == "percentile"
-
-    low = result["MSD_ci80_low"].drop_nulls().to_numpy()
-    high = result["MSD_ci80_high"].drop_nulls().to_numpy()
-    finite_bounds = np.isfinite(low) & np.isfinite(high)
-    assert finite_bounds.any()
-    assert np.all(low[finite_bounds] <= high[finite_bounds])
-
-
-@pytest.mark.parametrize("method", ["percentile", "basic", "BCa"])
-def test_calc_ci_supports_documented_bootstrap_methods(calculator, method):
-    values = np.array([1.0, 1.5, 2.0, 3.0, 5.0, 8.0])
-    bounds = calculator.ci(
-        values,
-        ci_confidence=0.9,
-        bootstrap_resamples=256,
-        bootstrap_ci_method=method,
-        seed=17,
+    assert calc.default_categories == (
+        "track_uid",
+        "subsubgroup",
+        "subgroup",
+        "group",
+        "subset",
+        "set",
     )
-    repeated_bounds = calculator.ci(
-        values,
-        ci_confidence=0.9,
-        bootstrap_resamples=256,
-        bootstrap_ci_method=method,
-        seed=17,
+    assert calc.get_units("x_coordinate", "instantaneous_speed", "unknown") == {
+        "x_coordinate": "μm",
+        "instantaneous_speed": "μm ⋅ s⁻¹",
+        "unknown": "",
+    }
+    assert calc.convert_units(1.0, "μm", "nm") == pytest.approx(1000.0)
+    assert calc.get_unit_conversion_factor("s", "ms") == pytest.approx(1000.0)
+    assert isinstance(calculator, Calculator)
+
+
+def test_statistical_wrappers_and_settings():
+    calc = Calculator(
+        inferential_error=True,
+        bootstrap_ci=False,
+        ci_confidence=0.8,
+        ci_statistic="median",
+        bootstrap_resamples=64,
+        bootstrap_ci_method="percentile",
     )
-    assert calculator._ci_method_used == method
+
+    assert calc.inferential_error is True
+    assert calc.bootstrap_ci is False
+    assert calc.get_ci_confidence() == pytest.approx(80.0)
+    assert calc.get_ci_confidence(fmt="fraction") == pytest.approx(0.8)
+    assert calc.get_ci_statistic() == "median"
+    assert calc.get_ci_statistic(fmt="callable") is np.median
+    assert calc.sem([1.0, 2.0, 3.0]) == pytest.approx(1.0 / np.sqrt(3.0))
+    np.testing.assert_allclose(calc.wrap_pi(np.array([3.0 * np.pi])), [-np.pi])
+
+    values = np.array([1.0, 2.0, 3.0, 5.0, 8.0])
+    bounds = calc.ci(values, seed=17)
+    repeated_bounds = calc.ci(values, seed=17)
     assert np.isfinite(bounds).all()
     assert bounds[0] <= bounds[1]
     assert bounds == repeated_bounds
 
-
-if __name__ == "__main__":
-    # This registers a missing platformdirs pytest plugin.
-    cmd = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-p",
-        "no:platformdirs",
-        str(Path(__file__).resolve()),
-        "-q",
-        "-rxX",
-    ]
-    result = subprocess.run(cmd, cwd=Path(__file__).resolve().parents[1])
-    raise SystemExit(result.returncode)
+    calc.inferential_error = False
+    calc.bootstrap_ci = True
+    calc.ci_confidence = 0.9
+    calc.ci_statistic = "max"
+    calc.bootstrap_resamples = 32
+    calc.bootstrap_ci_method = "basic"
+    assert calc.inferential_error is False
+    assert calc.bootstrap_ci is True
+    assert calc.ci_confidence == pytest.approx(0.9)
+    assert calc.ci_statistic is np.max
+    assert calc.bootstrap_resamples == 32
+    assert calc.bootstrap_ci_method == "basic"

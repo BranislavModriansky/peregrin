@@ -1,26 +1,13 @@
-def get_kwarg(key: str, aliases: dict) -> str:
-    """
-    Get the canonical key for a given keyword argument.
-
-    Parameters
-    ----------
-    key : str
-        The keyword argument to check.
-    aliases : dict
-        A dictionary where keys are canonical names and values are lists of aliases.
-
-    Returns
-    -------
-    str
-        The canonical key if found, otherwise the original key.
-    """
-    for canonical, alias_list in aliases.items():
-        if key in alias_list:
-            return canonical
-    return key
+def _reverse_lookup(aliases: dict) -> dict:
+    """Build a reverse lookup dictionary from alias to canonical name."""
+    return {
+        alias: canonical
+        for canonical, aliases_tuple in aliases.items()
+        for alias in aliases_tuple
+    }
 
 
-def get_aliases(kwargs, aliases):
+def map_aliases(kwargs: dict, aliases: dict) -> dict:
     """
     Resolves aliased kwargs to their canonical parameter names.
 
@@ -39,16 +26,15 @@ def get_aliases(kwargs, aliases):
         Keys not found in `aliases` are passed through unchanged, with a warning.
     """
     # Build a reverse lookup: alias -> canonical name
-    alias_to_canonical = {
-        alias: canonical
-        for canonical, alias_list in aliases.items()
-        for alias in alias_list
-    }
-
-    resolved = {}
+    canonical = _reverse_lookup(aliases)
 
     for key, value in kwargs.items():
-        canonical = alias_to_canonical.get(key, key)
-        resolved[canonical] = value
+        kwargs[canonical.get(key, key)] = value
 
-    return resolved
+    return kwargs
+
+
+def get_alias(key: str, aliases: dict) -> str:
+    """Get the canonical key for a given keyword argument."""
+    canonical = _reverse_lookup(aliases)
+    return canonical.get(key, key)

@@ -11,11 +11,8 @@ from ...formatter import GraphFormatter
 from ...painter import paint
 
 from ....messages import log
-from ....utils import ensure_polars, is_empty, get_aliases
-from ....data_handler import filter_categories
-from ....data_compute import calc
-
-import warnings
+from ....utils import ensure_polars, is_empty, map_aliases
+from ....computing import calculator as calc, select_categories
 
 
 class TimeSeries:
@@ -47,10 +44,10 @@ class TimeSeries:
             log('Input data is empty.', class_='EmptyDataError')
             return
 
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
 
         self.x_col = self.kw.get('x', 'time_point')
         self.y_col = f'{metric}_{stat}'

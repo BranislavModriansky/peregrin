@@ -6,9 +6,9 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 
-from ...data_handler import Categorizer, Painter
+from ...data_handling import Categorizer, Painter
 from ...utils import is_empty
-from ...data_compute import Stats
+from ...computing import calculator as calc
 
 
 
@@ -467,7 +467,7 @@ class MotionFlowPlot:
                 return 'Track point count'
             
             case 'min' | 'max' | 'mean' | 'median' | 'sum' | 'sd':
-                units = Stats().stat_units(scale_by)
+                units = calc.stat_units(scale_by)
                 if units is None:
                     units = ''
                 else:
@@ -475,7 +475,7 @@ class MotionFlowPlot:
                 return f'{scale_by} {scale_method} {units}'
             
             case 'add' | 'subtract' | 'multiply' | 'divide':
-                units = Stats().stat_units(scale_by[0]), Stats().stat_units(scale_by[1])
+                units = calc.stat_units(scale_by[0]), calc.stat_units(scale_by[1])
                 for unit in units:
                     if unit is None:
                         unit = ''

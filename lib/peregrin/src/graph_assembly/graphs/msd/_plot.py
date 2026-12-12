@@ -12,9 +12,8 @@ from ...formatter import GraphFormatter
 from ...painter import paint
 
 from ....messages import log as _log  # log is recognized as a parameter for the logarithmic scale
-from ....utils import ensure_polars, is_empty, get_aliases, round_to_sigfigs
-from ....data_compute import calc
-from ....data_handler import filter_categories
+from ....utils import ensure_polars, is_empty, map_aliases, round_to_sigfigs
+from ....computing import calculator as calc, select_categories
 
 
 
@@ -81,7 +80,7 @@ class MSD:
         """
         data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
 
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         self.result = {}
         self.figure = None
@@ -90,7 +89,7 @@ class MSD:
             _log("Input DataFrame is empty.", class_='EmptyDataError')
         
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
 
         # ---- compute MSD on call ----------
         required_cols = self._required_cols(band)
@@ -116,7 +115,7 @@ class MSD:
             ax.set_xscale('log')
             ax.set_yscale('log')
 
-        group_keys = [c for c in calc.DEFAULT_CATEGORIES if c in data.columns][::-1]  # Reverse the order to prioritize the highest-level grouping keys first.
+        group_keys = calc.category_columns(data, inverse=True)
         color_map = self._build_color_map(data, group_keys)
 
         self._set_axis_labels(ax)

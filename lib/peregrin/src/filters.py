@@ -11,10 +11,8 @@ from matplotlib.widgets import PolygonSelector, SpanSelector, Cursor
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.stats import gaussian_kde
 
-
-# from .._pckg_exceptions._pckg_errors import *
-# from .._pckg_exceptions._pckg_warnings import *
-
+from .utils import ensure_polars, is_empty
+from .messages import log
 
 # ============================================================================
 # Base selector
@@ -33,7 +31,7 @@ class _BaseSelector:
 
     def __init__(self, df: pl.DataFrame, limits=None, **kwargs):
         self.id = next(self._ids)
-        self.df = self._ensure_polars(df)
+        self.df = ensure_polars(df)
         self.kwargs = kwargs
         self.cmap = mpl.colormaps[kwargs.get("cmap", "magma")]
         self.selection = {"mask": None, "df": None}
@@ -41,21 +39,6 @@ class _BaseSelector:
         self.ax = None
         if limits is not None:
             self._check_limits(limits)
-
-    @staticmethod
-    def _ensure_polars(df) -> pl.DataFrame:
-        """Accept polars DataFrames, loader Input wrappers, or pandas frames."""
-        if isinstance(df, pl.DataFrame):
-            return df
-        if hasattr(df, "df") and isinstance(getattr(df, "df"), pl.DataFrame):
-            return df.df
-        try:
-            import pandas as pd
-            if isinstance(df, pd.DataFrame):
-                return pl.from_pandas(df)
-        except ImportError:
-            pass
-        raise TypeError(f"Expected a polars DataFrame, got {type(df).__name__}.")
 
     def _check_limits(self, limits):
         if len(limits) == 2 and all(isinstance(v, (int, float)) for v in limits):
@@ -65,9 +48,9 @@ class _BaseSelector:
         else:
             for i in limits:
                 if not len(i) == 2:
-                    raise InvalidParameterValueError(f"limits must be a list of numeric pairs; got {i!r}")
+                    log(f"<limits> must be a list of numeric pairs; got {i!r}", class_='ValueError')
                 if not isinstance(i[0], (int, float)) or not isinstance(i[1], (int, float)):
-                    raise InvalidParameterValueError(f"limits must be numeric values; got {i!r}")
+                    log(f"limits must be numeric values; got {i!r}", class_='ValueError')
             self.selection.update({"verts": limits})
 
     # ---- helpers -----------------------------------------------------------
@@ -83,7 +66,7 @@ class _BaseSelector:
     def _validate_log(*flags):
         for f in flags:
             if not isinstance(f, bool):
-                raise InvalidParameterValueError(f"{f!r} is not a valid log value; must be boolean")
+                log(f"{f!r} is not a valid log value; must be boolean", class_='ValueError')
 
     def _label_kwargs(self, **overrides):
         kw = dict(color=self.ACCENT, fontsize=10, fontstyle="italic",
@@ -95,7 +78,7 @@ class _BaseSelector:
         _seed = kw.get("random_state", 42)
         if frac is not None:
             if not isinstance(frac, float) or not (0 < frac <= 1):
-                raise InvalidParameterValueError(f"sample_fraction must be a float between 0 and 1; got {frac!r}")
+                log(f"<sample_fraction> must be a float between 0 and 1; got {frac!r}", class_='ValueError')
             return df.sample(fraction=frac, seed=_seed)
         elif df.height > n:
             return df.sample(n=n, seed=_seed)
@@ -110,7 +93,7 @@ class _BaseSelector:
     def _filter_verts(self, df: pl.DataFrame = None) -> pl.DataFrame:
         """Apply the selected polygon gate to the *full* dataframe."""
         verts = self.selection.get("verts")
-        source = self.df if df is None else self._ensure_polars(df)
+        source = self.df if df is None else ensure_polars(df)
         if verts is None:
             return source
 
@@ -131,7 +114,7 @@ class _BaseSelector:
 
     def _filter_minmax(self, df: pl.DataFrame = None) -> pl.DataFrame:
         """Apply the selected min/max range to the *full* dataframe."""
-        source = self.df if df is None else self._ensure_polars(df)
+        source = self.df if df is None else ensure_polars(df)
         min_val, max_val = self.selection.get("min"), self.selection.get("max")
         if min_val is None or max_val is None:
             return source
@@ -570,7 +553,8 @@ class DataFilter:
             Predefined min/max limits to initialize and draw the threshold: [min, max].
         """
         sel = JitterSelector(df, limits, **{**self.default_kwargs, **kw})
-        return self._register(sel.show(metric, **kw))
+        return self._register(sel.show
+                              (metric, **kw))
 
 
 filter = DataFilter()

@@ -1,24 +1,33 @@
 from functools import lru_cache
-from src.messages import logger, exceptions
+from .src.messages import logger, exceptions
 
-from src.data_handler import load_data, make_tree
-from src.object_interface import create_object
+from .src.data_handling import load_data, make_tree
+from .src.object_interface import create_object
+from .src.computing import (
+    Calculator,
+    calculator,
+    compute_spots,
+    compute_tracks,
+    compute_timepoints,
+    compute_timelags,
+    select_categories,
+    category_columns,
+    data_columns,
+)
 
 
-from src.graph_assembly.graphs import (
+from .src.graph_assembly.graphs import (
     directional_distribution,
     msd,
 )
 
 
 @lru_cache(maxsize=1)
-def _get_computers():
-    from src.data_compute import Calc
-    
-    _calc = Calc()
-    return _calc.spots, _calc.tracks, _calc.timepoints, _calc.timelags
+def _get_calculator():
+    from .src.computing import calculator
+    return calculator
 
-compute_spots, compute_tracks, compute_timepoints, compute_timelags = _get_computers()
+calc = _get_calculator()
 
 
 __all__ = [name for name in globals() if not name.startswith("_")]

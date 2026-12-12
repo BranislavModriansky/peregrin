@@ -13,11 +13,10 @@ from matplotlib.colors import to_rgba, to_rgba_array
 
 from ..painter import paint
 from ..params import GraphParams as GP
-from ...utils import get_aliases, ensure_polars, is_empty
+from ...utils import map_aliases, ensure_polars, is_empty
 from ..formatter import GraphFormatter
 from ...messages import log
-from ...data_handler import filter_categories
-from ...data_compute import calc
+from ...computing import calculator as calc, select_categories
 
 
 class _Backdrop(Artist):
@@ -137,13 +136,13 @@ class ReconstructTracks:
         """
         data = ensure_polars(data).clone()
         self.align_start = align_start
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
         self.show_heads = self.kw.get('show_heads', True)
 
         if is_empty(data):
             return GraphFormatter(self)
         if categories:
-            data = filter_categories(data, categories)
+            data = select_categories(data, categories)
         
         data = calc.equate(data, to='spots')
         data = data.sort(['track_uid', 'time_point'])
@@ -510,9 +509,10 @@ class ReconstructTracks:
     def _assign_color(self, data: pl.DataFrame):
         color = self.kw.get('color', 'default')
         color_by = self.kw.get('color_by', None)
+        track_columns = calc.data_columns('tracks', data)
 
-        if color_by is not None and (color_by not in data.columns and color_by not in calc.COLUMNS['TRACKS']):
-            raise ValueError(f"<color_by={color_by}> not found. <color_by> must be one of {', '.join(data.columns) + ', ' + ', '.join(calc.COLUMNS['TRACKS'])}")
+        if color_by is not None and (color_by not in data.columns and color_by not in track_columns):
+            raise ValueError(f"<color_by={color_by}> not found. <color_by> must be one of {', '.join(data.columns) + ', ' + ', '.join(track_columns)}")
 
         default_cats = calc.DEFAULT_CATEGORIES[1:]
         if ((isinstance(color_by, list) and all(col in default_cats for col in color_by)) or 
@@ -524,10 +524,10 @@ class ReconstructTracks:
 
         if isinstance(color_by, list):
             to_track_segments = all(col in data.columns for col in color_by)
-            to_whole_tracks = not to_track_segments and all(col in calc.COLUMNS['TRACKS'] for col in color_by)
+            to_whole_tracks = not to_track_segments and all(col in track_columns for col in color_by)
         else:  
             to_track_segments = color_by is not None and color_by in data.columns
-            to_whole_tracks = not to_track_segments and color_by in calc.COLUMNS['TRACKS']
+            to_whole_tracks = not to_track_segments and color_by in track_columns
 
         vmin = self.kw.get('vmin', None)
         vmax = self.kw.get('vmax', None)

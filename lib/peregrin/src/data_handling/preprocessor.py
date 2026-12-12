@@ -2,7 +2,7 @@ import polars as pl
 from typing import Literal, Optional
 
 from ..utils import ensure_polars
-from ..data_compute import calc
+from ..computing import calculator as calc
 from ..messages import log
 
 
@@ -92,7 +92,8 @@ def balance_data(
     if uid not in data.columns:
         log(f"Track identifier column {uid!r} was not found in the data.", class_="MissingDatError")
 
-    categories = [col for col in calc.DEFAULT_CATEGORIES if col in data.columns and col != uid]
+    categories = calc.category_columns(data, exclude = uid
+                                       )
 
     if target_categories == 'highest':
         target_categories = [categories[-1]]

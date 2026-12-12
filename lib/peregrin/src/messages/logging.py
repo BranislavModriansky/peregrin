@@ -12,7 +12,7 @@ from typing import Literal, Optional
 from warnings import warn
 
 from .exceptions import PeregrinError, PeregrinWarning
-from ..utils import get_aliases
+from ..utils import map_aliases
 
 
 class Logger:
@@ -166,7 +166,7 @@ class Logger:
         source : bool, default True
             Indicates whether to include the source of the log message in the printed output.
         """
-        kw = get_aliases(kw, cls.ALIASES)
+        kw = map_aliases(kw, cls.ALIASES)
 
         mode = kw.get('mode', cls.mode)
         source = kw.get('source', cls.source)

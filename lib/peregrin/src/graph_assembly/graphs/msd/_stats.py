@@ -5,7 +5,7 @@ from traitlets import Any
 from typing import Optional
 
 from ....messages import log
-from ....data_compute import calc
+from ....computing import calculator as calc
 
 
 def diffusion_coefficient(slope: float) -> float:

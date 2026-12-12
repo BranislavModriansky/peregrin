@@ -15,7 +15,7 @@ from ..painter import paint
 
 from ...messages import log
 from ...data_handling import filter_categories
-from ...utils import is_empty, ensure_polars, get_aliases
+from ...utils import is_empty, ensure_polars, map_aliases
 from ...data_compute import calc
 
 
@@ -46,7 +46,7 @@ class SuperPlots:
             log("Input DataFrame is empty.", level="error")
             return
 
-        self.kw = get_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         self.figure, ax = plt.subplots(figsize=self.kw.get('figsize', (5, 5)))
 
@@ -765,7 +765,10 @@ class SuperPlots:
 
     def _init_orientation(self, **kwargs) -> tuple[plt.Figure, plt.Axes]:
 
-        m_label = Stats().stat_units(col=self.statistic, time_unit=kwargs.get('t_unit', None))
+        m_label = calc.stat_units(
+            self.statistic,
+            time_unit=kwargs.get('t_unit', None),
+        )
         if m_label is not None:
             m_label = f" [{m_label}]"
         else:

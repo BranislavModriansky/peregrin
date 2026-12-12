@@ -1,4 +1,4 @@
-from ..src.data_handler import make_tree, load_data
+from ..src.data_handling import make_tree, load_data
 
 from typing import Literal
 import polars as pl
