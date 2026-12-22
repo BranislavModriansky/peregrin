@@ -38,7 +38,7 @@ class SuperPlots:
         stats: list[str] | str = ['median', 'iqr'],
         substats: list[str] | str = 'median',
         categories: Optional[dict[str, list]] = None,
-        grouping_level: Literal['highest', 'lowest'] | str | int | list = 'highest',
+        grouping_lvl: Literal['highest', 'lowest'] | str | int | list = 'highest',
         **kw
     ):
         data = ensure_polars(data).clone()
@@ -56,7 +56,7 @@ class SuperPlots:
         if metric not in data.columns:
             data = calc.tracks(data, subset = metric)
 
-        group_keys = calc.get_grouping_level(data.columns, grouping_level)
+        group_keys = calc.get_grouping_lvl(data.columns, grouping_lvl)
         subgroup_keys = calc.DEFAULT_CATEGORIES[calc.DEFAULT_CATEGORIES.index(group_keys[0])-1:]
         print(group_keys)
         print(subgroup_keys)
@@ -262,7 +262,7 @@ class SuperPlots:
         plt.tick_params(axis='x', **fwd_kwargs.get('xtickparams', {}))
 
         ax.set_facecolor(fwd_kwargs.get('background', 'white'))
-        fig.set_facecolor(fwd_kwargs.get('figure_background', 'whitesmoke'))
+        fig.set_facecolor(fwd_kwargs.get('figure_background', 'white'))
         fig.tight_layout()
 
         if fwd_kwargs.get('grid', False):
@@ -412,7 +412,7 @@ class SuperPlots:
         plt.tick_params(axis='x', **kwargs.get('xtickparams', {}))
 
         ax.set_facecolor(kwargs.get('background', 'white'))
-        fig.set_facecolor(kwargs.get('figure_background', 'whitesmoke'))
+        fig.set_facecolor(kwargs.get('figure_background', 'white'))
         fig.tight_layout()
 
         if kwargs.get('grid', False):

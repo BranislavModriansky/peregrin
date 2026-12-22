@@ -9,7 +9,7 @@ from typing import Optional
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from ..stats import wrap_pi
-from ..frame_utils import assign_track_uid, get_grouping_level, resolve_timeinterval
+from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
 from ..schemas import (
     cast_categoricals,
@@ -34,7 +34,7 @@ def compute_lag_pairs(
     np.ndarray,
 ]]:
     """Build displacement and turning-angle pair tables for all frame lags."""
-    selected_categories = sorted(set(category_columns))
+    selected_categories = sorted(set([col for col in category_columns if col != 'track_uid']))
     data = (
         data.select(
             selected_categories
@@ -135,7 +135,7 @@ def compute_timelags(
     *,
     data: pl.DataFrame,
     subset: list[str] | str | None = None,
-    grouping_level: str | int | list | None = "highest",
+    grouping_lvl: str | int | list | None = "highest",
     **_
 ) -> pl.DataFrame:
     """Compute MSD and directional-change statistics by time lag."""
@@ -145,17 +145,16 @@ def compute_timelags(
         return pl.DataFrame(schema=empty_columns)
     data = ensure_polars(data)
 
-    if isinstance(grouping_level, list):
+    if isinstance(grouping_lvl, list):
         grouping_sets = [
-            get_grouping_level(data.columns, level, exclude="track_uid")
-            for level in grouping_level
+            get_grouping_lvl(data.columns, level)
+            for level in grouping_lvl
         ]
     else:
         grouping_sets = [
-            get_grouping_level(
+            get_grouping_lvl(
                 data.columns,
-                grouping_level if grouping_level is not None else "highest",
-                exclude="track_uid",
+                grouping_lvl if grouping_lvl is not None else "highest",
             )
         ]
 
@@ -179,7 +178,7 @@ def compute_timelags(
         return pl.DataFrame(schema=empty_columns)
     temp, all_msd, all_turn, msd_rows, turn_rows = pair_data
 
-    level_keys: list[tuple[pl.DataFrame, np.ndarray]] = []
+    level_keys: list[tuple[pl.DataFrame, np.ndarray, pl.DataFrame]] = []
     for grouping_columns in grouping_sets:
         if grouping_columns:
             category_keys = (
@@ -199,15 +198,33 @@ def compute_timelags(
                 schema={"_gcode": pl.Int64},
             )
             group_codes = np.zeros(temp.height, dtype=np.int64)
-        level_keys.append((category_keys, group_codes))
+        track_codes = (
+            temp.select(pl.col("track_uid").cast(pl.String))
+            .with_columns(pl.Series("_gcode", group_codes))
+            .unique(subset=["track_uid"], maintain_order=True)
+        )
+        level_keys.append((category_keys, group_codes, track_codes))
+
+    track_lags = (
+        all_msd
+        .group_by(["track_uid", "frame_lag"], maintain_order=True)
+        .agg(
+            pl.col("sq_disp").mean().alias("track_msd"),
+            pl.len().cast(pl.Int64).alias("position_pairs_contributing"),
+        )
+    )
+    track_lags_by_level = [
+        track_lags.join(track_codes, on="track_uid", how="left")
+        for _, _, track_codes in level_keys
+    ]
 
     ci_tables = None
     level_settings = settings
     if settings.bootstrap_ci and "MSD" in requested:
         ci_tables = mean_ci_levels(
-            all_msd["sq_disp"].to_numpy(),
-            all_msd["frame_lag"].to_numpy(),
-            [codes[msd_rows] for _, codes in level_keys],
+            track_lags["track_msd"].to_numpy(),
+            track_lags["frame_lag"].to_numpy(),
+            [level_data["_gcode"].to_numpy() for level_data in track_lags_by_level],
             settings,
             out="MSD",
             hide_ci_statistic=True,
@@ -219,13 +236,12 @@ def compute_timelags(
         level: int,
         grouping_columns: list[str],
     ) -> pl.DataFrame:
-        category_keys, group_codes = level_keys[level]
+        category_keys, group_codes, _ = level_keys[level]
         lag_group_columns = ["_gcode", "frame_lag"]
         context = {
-            "data": all_msd.with_columns(
-                pl.Series("_gcode", group_codes[msd_rows])
-            ),
+            "data": track_lags_by_level[level],
             "group_by": lag_group_columns,
+            "msd_column": "track_msd",
             "stat_settings": level_settings,
             "bootstrap_config": bootstrap_config,
             "turn_src": all_turn.with_columns(
@@ -282,7 +298,7 @@ def compute_timelags(
             continue
         level_frames.append(
             level_frame.with_columns(
-                pl.lit(grouping_name).alias("grouping_level")
+                pl.lit(grouping_name).alias("grouping_lvl")
             )
         )
 

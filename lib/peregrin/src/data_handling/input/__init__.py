@@ -1,3 +1,3 @@
-from .metadata_manager import InputDF, Metadata
+from .metadata_manager import PeregrinDF, Metadata
 
-__all__ = ['InputDF', 'Metadata']
+__all__ = ['PeregrinDF', 'Metadata']

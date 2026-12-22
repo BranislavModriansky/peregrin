@@ -2,7 +2,7 @@ from math import ceil
 from typing import Literal, Optional
 
 from ..computing import calculator as calc
-from .input import InputDF, Metadata
+from .input import PeregrinDF, Metadata
 import polars as pl
 import numpy as np
 import matplotlib.pyplot as plt
@@ -74,7 +74,7 @@ def assess_data_quality(
 
     if not balance:
         return result
-    return result, InputDF(data, metadata=metadata)
+    return result, PeregrinDF(data, metadata=metadata)
 
 
 def assess_track_quality(data: pl.DataFrame):

@@ -112,7 +112,7 @@ class Metadata:
                 class_="DataLoaderWarning")
             
 
-class InputDF:
+class PeregrinDF:
     """ Wrapper around a polars DataFrame for carrying a `.metadata` (Metadata) attribute. """
 
     def __init__(self, df: pl.DataFrame, metadata: Metadata = None):

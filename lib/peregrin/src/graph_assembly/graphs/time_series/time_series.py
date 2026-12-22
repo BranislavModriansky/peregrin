@@ -18,7 +18,7 @@ from ....computing import calculator as calc, select_categories
 class TimeSeries:
 
     ALIASES = {
-        'grouping_level': ['grouping', 'groupby', 'group_by'],
+        'grouping_lvl': ['grouping', 'groupby', 'group_by'],
         'figsize': ['figsize', 'figure_size'],
         'color_by': ['colour_by', 'colorby', 'colourby'],
         'color': ['colour'],
@@ -57,7 +57,7 @@ class TimeSeries:
             data, 
             'timepoints', 
             subset = metric,
-            grouping_level = self.kw.get('grouping_level', 'highest'),
+            grouping_lvl = self.kw.get('grouping_lvl', 'highest'),
             inferative_error = (band == 'sem'),
             bootstrap_ci = (band == 'ci'),
             ci_confidence = self.kw.get('ci_confidence', None),
@@ -141,7 +141,7 @@ class TimeSeries:
         return calc.timepoints(
             data,
             subset = metric,
-            grouping_level = self.kw.get('grouping_level', 'highest'),
+            grouping_lvl = self.kw.get('grouping_lvl', 'highest'),
             inferative_error = (band == 'sem'),
             bootstrap_ci = (band == 'ci'),
             ci_confidence = self.kw.get('ci_confidence', None),

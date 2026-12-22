@@ -9,7 +9,7 @@ lib = Path(__file__).resolve().parents[1] / "lib"
 sys.path[:0] = [str(lib), str(lib / "peregrin")]
 
 from peregrin import Calculator
-from peregrin.src.data_handling.input.metadata_manager import InputDF, Metadata
+from peregrin.src.data_handling.input.metadata_manager import PeregrinDF, Metadata
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def input_with_metadata(trajectories):
         spatialunits="μm",
         columns=set(trajectories.columns),
     )
-    return InputDF(trajectories, metadata)
+    return PeregrinDF(trajectories, metadata)
 
 
 def test_spots_reads_input_metadata_and_computes_per_step_metrics(
@@ -149,7 +149,7 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
     calc = Calculator()
     spots = calc.spots(input_with_metadata, enriched=True)
 
-    all_timepoints = calc.timepoints(spots, grouping_level="set")
+    all_timepoints = calc.timepoints(spots, grouping_lvl="set")
     linear_timepoint_metrics = (
         "cum_track_length",
         "cum_track_displacement",
@@ -166,7 +166,7 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
     descriptive_statistics = ("min", "max", "mean", "median", "sd")
     expected_timepoint_columns = {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "time_point",
         "frame",
         "tracks_contributing",
@@ -185,11 +185,11 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
     timepoints = calc.timepoints(
         spots,
         subset=["instantaneous_speed", "tracks_contributing"],
-        grouping_level="set",
+        grouping_lvl="set",
     )
     assert {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "time_point",
         "frame",
         "instantaneous_speed_min",
@@ -207,11 +207,11 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
     timelags = calc.timelags(
         spots,
         subset=["MSD", "tracks_contributing", "position_pairs_contributing"],
-        grouping_level="set",
+        grouping_lvl="set",
     )
     assert {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "frame_lag",
         "time_lag",
         "MSD",
@@ -228,10 +228,10 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
     assert first_lag["tracks_contributing"].item() == 2
     assert first_lag["position_pairs_contributing"].item() == 4
 
-    all_timelags = calc.timelags(spots, grouping_level="set")
+    all_timelags = calc.timelags(spots, grouping_lvl="set")
     assert {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "frame_lag",
         "time_lag",
         "MSD",
@@ -243,6 +243,38 @@ def test_timepoint_and_timelag_wrappers_apply_metadata_and_subsets(
         "directional_change_mean",
         "directional_change_var",
     }.issubset(all_timelags.columns)
+
+
+def test_timelags_averages_track_msds_equally_before_category_grouping():
+    data = pl.DataFrame(
+        {
+            "set": ["sample"] * 6,
+            "group": ["replicate"] * 6,
+            "track_id": [1, 1, 1, 1, 2, 2],
+            "time_point": [0.0, 1.0, 2.0, 3.0, 0.0, 1.0],
+            "x_coordinate": [0.0, 1.0, 2.0, 3.0, 0.0, 2.0],
+            "y_coordinate": [0.0] * 6,
+        }
+    )
+    calc = Calculator(inferential_error=True)
+    spots = calc.spots(data)
+
+    grouped = calc.timelags(
+        spots,
+        subset=["MSD", "tracks_contributing", "position_pairs_contributing"],
+        grouping_lvl="set",
+    ).filter(pl.col("frame_lag") == 1)
+    per_track = calc.timelags(
+        spots,
+        subset=["MSD", "tracks_contributing", "position_pairs_contributing"],
+        grouping_lvl="track_uid",
+    ).filter(pl.col("frame_lag") == 1)
+
+    assert grouped["MSD"].item() == pytest.approx(2.5)
+    assert grouped["MSD_sem"].item() == pytest.approx(1.5)
+    assert grouped["tracks_contributing"].item() == 2
+    assert grouped["position_pairs_contributing"].item() == 4
+    assert sorted(per_track["MSD"].to_list()) == [1.0, 4.0]
 
 
 def test_equate_computes_requested_track_metrics_from_raw_data(trajectories):
@@ -269,11 +301,11 @@ def test_timepoint_and_timelag_outputs_include_error_columns(input_with_metadata
     timepoints = calc.timepoints(
         spots,
         subset="cum_track_length",
-        grouping_level="set",
+        grouping_lvl="set",
     )
     assert {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "time_point",
         "frame",
         "cum_track_length_min",
@@ -289,11 +321,11 @@ def test_timepoint_and_timelag_outputs_include_error_columns(input_with_metadata
     timelags = calc.timelags(
         spots,
         subset="MSD",
-        grouping_level="set",
+        grouping_lvl="set",
     )
     assert {
         "set",
-        "grouping_level",
+        "grouping_lvl",
         "frame_lag",
         "time_lag",
         "MSD",

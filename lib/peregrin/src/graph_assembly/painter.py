@@ -323,7 +323,6 @@ class Cmaps:
     @classmethod
     def showcase_colormaps(cls, *, which: str = "quantitative", **kwargs) -> plt.Figure:
         text_color = kwargs.get('text_color', 'black')
-        strip_background = kwargs.get('strip_background', False)
 
         if kwargs.get('cmaps') is None:
             match which:
@@ -355,8 +354,7 @@ class Cmaps:
 
         for ax in axs:
             ax.set_axis_off()
-        if strip_background:
-            fig.set_facecolor('none')
+        fig.set_facecolor(kwargs.get('graph_backdrop', 'white'))
         return plt.gcf()
 
 

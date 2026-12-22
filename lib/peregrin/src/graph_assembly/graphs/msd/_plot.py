@@ -17,10 +17,190 @@ from ....computing import calculator as calc, select_categories
 
 
 
+class ColormeshMSD:
+
+    def __init__(self):
+        pass
+
+    def __call__(
+        self,
+        data: pl.DataFrame,
+        categories: Optional[dict[str, list]] = None,
+        *,
+        aggregate: Optional[Literal["mean", "median", "min", "max"] | set[Literal["mean", "median", "min", "max"]]] = "mean",
+        bins: int = 60,
+        log: bool = True,
+        **kw,
+    ) -> Optional[GraphFormatter]:
+
+        data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
+
+        # self.kw = map_aliases(kw, self.ALIASES)
+
+        self.result = {}
+        self.figure = None
+
+        if is_empty(data):
+            _log("Input DataFrame is empty.", class_='EmptyDataError')
+            return None
+
+        if categories:
+            data = select_categories(data, categories)
+
+        # One row per track and lag: each MSD averages that track's valid starts.
+        data = calc.equate(
+            data,
+            'timelags',
+            subset=['MSD'],
+            grouping_lvl='track_uid',
+        )
+
+        # return data
+
+        # TODO: implement into the timelags computation script:
+        #
+        #   # Log bins cannot hold zero or negative values
+        #   positive = data["MSD"] > 0
+        #   if not positive.all():
+        #       print(f"Dropping {(~positive).sum()} rows with missing or non-positive MSD")
+        #   df = data[positive]
+
+
+        # log_scale=True: log x and y. log_scale=False: linear x and y.
+        # Log axes cannot show zero or negative values (Polars treats NaN > 0 as True)
+        
+        
+        # valid = pl.col("MSD").is_finite() & pl.col("time_lag").is_finite()
+        # if log:
+        #     valid &= (pl.col("MSD") > 0) & (pl.col("time_lag") > 0)
+
+        # n_before = data.height
+        # data = data.filter(valid)
+        # if dropped := n_before - data.height:
+        #     print(f"Dropping {dropped} rows that cannot be plotted")
+
+        # One row per time lag, sorted (group_by does not keep order)
+
+        if not isinstance(aggregate, set):
+            aggregate = set(aggregate)
+        if not aggregate.issubset({"mean", "median", "min", "max", None}):
+            _log(f"Invalid <aggregate> parameter: {aggregate}. Accepted values are any of: 'mean', 'median', 'min', 'max'.", class_='ValueError')
+
+        if is_empty(data):
+            _log("No finite positive track MSDs are available to plot.", class_='EmptyDataError')
+            return None
+
+        agg = [pl.len().alias("n")]
+        if "mean" in aggregate:
+            agg.append(pl.col("MSD").mean().alias("mean"))
+        if "median" in aggregate:
+            agg.append(pl.col("MSD").median().alias("median"))
+        if "min" in aggregate:
+            agg.append(pl.col("MSD").min().alias("min"))
+        if "max" in aggregate:
+            agg.append(pl.col("MSD").max().alias("max"))
+
+        stats = (
+            data.group_by("time_lag")
+            .agg(agg)
+            .sort("time_lag")
+        )
+        lags = stats["time_lag"].to_numpy()
+        totals = stats["n"].to_numpy()
+
+        x = np.log(lags) if log else lags
+        if len(x) == 1:
+            lag_edges = np.array([x[0] - 0.5, x[0] + 0.5])
+        else:
+            mid = (x[:-1] + x[1:]) / 2
+            lag_edges = np.concatenate(([2 * x[0] - mid[0]], mid, [2 * x[-1] - mid[-1]]))
+        if log:
+            lag_edges = np.exp(lag_edges)
+
+        msd_min = float(data["MSD"].min())
+        msd_max = float(data["MSD"].max())
+        if msd_min == msd_max:
+            if log:
+                padding = np.sqrt(10.0)
+                msd_min, msd_max = msd_min / padding, msd_max * padding
+            else:
+                padding = max(abs(msd_min) * 0.05, 0.5)
+                msd_min, msd_max = msd_min - padding, msd_max + padding
+        spacing = np.geomspace if log else np.linspace
+        msd_edges = spacing(msd_min, msd_max, bins + 1)
+
+        counts, _, _ = np.histogram2d(
+            data["time_lag"].to_numpy(), data["MSD"].to_numpy(), bins=[lag_edges, msd_edges]
+        )
+
+        fraction = counts / totals[:, None]
+
+        fig, (ax, ax_n) = plt.subplots(
+            2, 1, figsize=(7, 5), sharex=True,
+            height_ratios=[4, 1], layout="constrained",
+        )
+
+        mesh = ax.pcolormesh(
+            lag_edges,
+            msd_edges,
+            np.ma.masked_equal(fraction, 0).T,
+            cmap=kw.get("color", "viridis"),
+            shading="auto"
+        )
+
+        ax.set_facecolor(kw.get("facecolor", "black"))
+
+        if "mean" in aggregate:
+            ax.plot(lags, stats["mean"].to_numpy(), color="#19FFB6", label="Mean", lw=2.5, zorder=6)
+        if "median" in aggregate:
+            ax.plot(lags, stats["median"].to_numpy(), color="#1DB7FF", label="Median", lw=2.5, zorder=5)
+        # if all(x in aggregate for x in ["max", "min"]):
+        #     label = "min-max"
+        # elif "max" in aggregate:
+        #     label = "max"
+        # elif "min" in aggregate:
+        #     label = "min"
+        if "max" in aggregate:
+            ax.plot(lags, stats["max"].to_numpy(), color="#28B700", label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
+        if "min" in aggregate:
+            ax.plot(lags, stats["min"].to_numpy(), color="#28B700", label="min" if "max" not in aggregate else "", ls="--", zorder=3)
+        if log:
+            ax.set_xscale("log")  # shared with ax_n
+            ax.set_yscale("log")
+        ax.set_ylabel("Per-track MSD")
+        ax.set_title("Distribution of MSD at each time lag")
+        if aggregate:
+            ax.legend(loc="lower right", labelcolor="white", facecolor="none", edgecolor="none")
+        fig.colorbar(mesh, ax=[ax, ax_n], label="Fraction of tracks at that lag")
+
+        hist_bckgrnd = "#F8F8F8"
+        # ax_n.bar(
+        #     lag_edges[:-1], totals, width=np.diff(lag_edges), align="edge",
+        #     color="#8F8F8F", edgecolor=hist_bckgrnd, linewidth=0.3,
+        # )
+        ax_n.plot(lag_edges[:-1], totals, color="dimgrey")
+        ax_n.set_ylim(0, max(totals) * 1.05)
+        ax_n.fill_between(lag_edges[:-1], totals, hatch=kw.get("hatch", "/" * 8), color="dimgrey", facecolor=hist_bckgrnd)
+        ax_n.set_facecolor(kw.get("facecolor", hist_bckgrnd))
+        ax_n.set_xlabel("Time lag")
+        ax_n.set_ylabel("Tracks")
+
+        self.figure = fig
+        self.result = {"track_msds": data, "lag_statistics": stats}
+        return GraphFormatter(self)
+
+
+class _LineMSD:
+
+    def __init__(): ...
+
+    def __call__(): ...
+
+
 class MSD:
     
     ALIASES = {
-        'grouping_level': ['grouping', 'groupby', 'group_by', 'group_level', 'groupby_level'],
+        'grouping_lvl': ['grouping', 'groupby', 'group_by', 'group_level', 'groupby_level'],
         'figsize': ['figsize', 'figure_size'],
         'color_by': ['colour_by', 'colorby', 'colourby', 'cby', 'c_by'],
         'color': ['colour', 'c'],
@@ -48,8 +228,8 @@ class MSD:
         categories: Optional[dict[str, list]] = None,
         band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
         *,
-        log: bool = False,
-        linear_fit: bool = False,
+        log: bool = True,
+        linear_fit: bool = True,
         **kw,
     ) -> Optional[GraphFormatter]:
         """Plot MSD versus time lag, optionally with a diffusion-coefficient fit.
@@ -98,8 +278,11 @@ class MSD:
             'timelags', 
             subset=required_cols,
             inferential_error = (band == 'sem'),
-            bootstrap_ci = (band == 'ci')
+            bootstrap_ci = (band == 'ci'),
+            grouping_lvl = self.kw.get('grouping_lvl', 'highest')
         )
+
+        # return data
 
         ax = self.kw.get('ax', None)
         if ax is None:
@@ -444,12 +627,13 @@ class MSD:
 
 
 
+
 class TurningAngles:
 
     def __call__(
         data: pl.DataFrame,
         *,
-        grouping_level: Literal['highest', 'lowest'] | str | int = 'highest',
+        grouping_lvl: Literal['highest', 'lowest'] | str | int = 'highest',
         angle_range: int = 15,
         tlag_range: int = 1,
         cmap: str = "plasma",
@@ -468,7 +652,7 @@ class TurningAngles:
         data = calc.timelags(
             data,
             subset=['directional_change'],
-            grouping_level=grouping_level,
+            grouping_lvl=grouping_lvl,
         )
 
         if is_empty(data) or 'directional_change_mean' not in data.columns:

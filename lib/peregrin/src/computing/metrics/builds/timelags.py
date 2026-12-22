@@ -16,18 +16,19 @@ def build_timelags_registry() -> MetricRegistry:
 
     def msd(context: dict) -> dict[str, Any]:
         settings = context["stat_settings"]
+        source = context.get("msd_column", "sq_disp")
         expressions: dict[str, Any] = {
-            "MSD": pl.col("sq_disp").mean(),
-            "MSD_min": pl.col("sq_disp").min(),
-            "MSD_max": pl.col("sq_disp").max(),
-            "MSD_sd": pl.col("sq_disp").std(),
+            "MSD": pl.col(source).mean(),
+            "MSD_min": pl.col(source).min(),
+            "MSD_max": pl.col(source).max(),
+            "MSD_sd": pl.col(source).std(),
         }
         if settings.inferential_error:
-            expressions["MSD_sem"] = pl_expr_sem("sq_disp")
+            expressions["MSD_sem"] = pl_expr_sem(source)
         if settings.bootstrap_ci:
             expressions["MSD_ci"] = bootstrap_ci_post(
                 context,
-                src="sq_disp",
+                src=source,
                 out="MSD",
                 statistic=np.mean,
                 hide_ci_statistic=True,
@@ -41,7 +42,7 @@ def build_timelags_registry() -> MetricRegistry:
     )
     registry.add_column(
         "position_pairs_contributing",
-        lambda context: pl.len().cast(pl.Int64),
+        lambda context: pl.col("position_pairs_contributing").sum().cast(pl.Int64),
     )
 
     def directional_change(context: dict) -> dict[str, Any]:

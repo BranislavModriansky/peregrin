@@ -6,7 +6,7 @@ from typing import Optional
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
-from ..frame_utils import assign_track_uid, get_grouping_level, resolve_timeinterval
+from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
 from ..schemas import cast_categoricals, data_columns
 from ..settings import StatSettings
@@ -24,7 +24,7 @@ def compute_timepoints(
     *,
     data: pl.DataFrame,
     subset: list[str] | str | None = None,
-    grouping_level: str | int | list = "highest",
+    grouping_lvl: str | int | list = "highest",
     **_
 ) -> pl.DataFrame:
     """Compute category statistics by time point."""
@@ -44,21 +44,21 @@ def compute_timepoints(
     data = assign_track_uid(data)
     data = enrich_spots(data, timeinterval=resolve_timeinterval(data, timeinterval))
 
-    if isinstance(grouping_level, list):
+    if isinstance(grouping_lvl, list):
         grouping_sets = [
-            get_grouping_level(
+            get_grouping_lvl(
                 data.columns,
                 level,
                 exclude="track_uid",
                 include=["time_point", "frame"],
             )
-            for level in grouping_level
+            for level in grouping_lvl
         ]
     else:
         grouping_sets = [
-            get_grouping_level(
+            get_grouping_lvl(
                 data.columns,
-                grouping_level,
+                grouping_lvl,
                 exclude="track_uid",
                 include=["time_point", "frame"],
             )
@@ -75,7 +75,7 @@ def compute_timepoints(
             "bootstrap_config": bootstrap_config,
         }
         level_frame = registry.compute(requested, context).with_columns(
-            pl.lit(grouping_name).alias("grouping_level")
+            pl.lit(grouping_name).alias("grouping_lvl")
         )
         level_frames.append(level_frame)
 

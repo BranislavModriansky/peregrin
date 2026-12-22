@@ -62,7 +62,7 @@ DATA_COLUMNS = MappingProxyType(
         ),
         "timepoints": MappingProxyType(
             {
-                "categorical": ("grouping_level",),
+                "categorical": ("grouping_lvl",),
                 "continuous": (
                     "cum_track_length_",
                     "cum_track_displacement_",
@@ -82,7 +82,7 @@ DATA_COLUMNS = MappingProxyType(
         ),
         "timelags": MappingProxyType(
             {
-                "categorical": ("grouping_level",),
+                "categorical": ("grouping_lvl",),
                 "continuous": (
                     "time_lag",
                     "frame_lag",

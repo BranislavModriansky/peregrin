@@ -22,6 +22,7 @@ from types import (
 )
 
 
+# TODO: Profile and optimize getsizeof (func below)
 def getsizeof(obj: Any, seen: Optional[set[int]] = None) -> int:
     """Measure unique reachable object storage, excluding module globals."""
     if seen is None:
@@ -345,7 +346,7 @@ class DataObject(Calculator):
         self.tracks_df = self.tracks(source, subset=subset, **kw)
         return self.tracks_df
 
-    def compute_timepoints(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kw) -> pl.DataFrame:
+    def compute_timepoints(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
         """
         Compute time-point statistics across categories (any of `set`, `subset`, `group`, etc.).
 
@@ -364,7 +365,7 @@ class DataObject(Calculator):
             Each passed metric expands into its descriptive statistics: `*_min`, `*_max`, `*_mean`, `*_median`, `*_sd`,
             and optionally inferential error: `*_sem`, or confidence intervals: `*_ci<level>_low`, `*_ci<level>_high`.
 
-        grouping_level : Literal['highest', 'lowest'] | str | int | list, default='highest'
+        grouping_lvl : Literal['highest', 'lowest'] | str | int | list, default='highest'
             Level(s) at which the data is grouped during time-point statistics computation.
 
             *Additional keyword arguments:*
@@ -391,7 +392,7 @@ class DataObject(Calculator):
         -------
         pl.DataFrame
             - *category columns*: Any of `set`, `subset`, `group`, `subgroup`, `subsubgroup`.
-            - `grouping_level`: The level at which the data was grouped during time-point statistics computation.
+            - `grouping_lvl`: The level at which the data was grouped during time-point statistics computation.
             - `time_point`: Time point of the observation.
             - `frame`: Frame number of the observation.
 
@@ -412,10 +413,10 @@ class DataObject(Calculator):
             - `tracks_contributing`: Number of tracks contributing to the observation at the current time point.
         """
         source = self._resolve_spots(df)
-        self.timepoints_df = self.timepoints(source, subset=subset, grouping_level=grouping_level, **kw)
+        self.timepoints_df = self.timepoints(source, subset=subset, grouping_lvl=grouping_lvl, **kw)
         return self.timepoints_df
 
-    def compute_timelags(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_level: Any = 'highest', **kw) -> pl.DataFrame:
+    def compute_timelags(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
         """
         Compute time-point statistics across categories (any of `set`, `subset`, `group`, etc.).
 
@@ -431,7 +432,7 @@ class DataObject(Calculator):
             `MSD_sem`, or confidence intervals `MSD_ciXX_low`, `MSD_ciXX_high`
             - `'directional_change'` **:** `directional_change_mean`, `directional_change_var`.
 
-        grouping_level : Literal['highest', 'lowest'] | str | int | list | None, optional
+        grouping_lvl : Literal['highest', 'lowest'] | str | int | list | None, optional
             Level at which to group the data.
 
             *Additional keyword arguments:*
@@ -475,22 +476,22 @@ class DataObject(Calculator):
         single polars group aggregation per grouping level.
         """
         source = self._resolve_spots(df)
-        self.timelags_df = self.timelags(source, subset=subset, grouping_level=grouping_level, **kw)
+        self.timelags_df = self.timelags(source, subset=subset, grouping_lvl=grouping_lvl, **kw)
         return self.timelags_df
 
 
     def time_series(
-            self,
-            metric: str = 'speed',
-            stat: str = 'mean',
-            categories: Optional[dict[str, list]] = None,
-            band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
-            timepoints_data: pl.DataFrame = None,
-            **kw,
-        ):
-            from .graph_assembly.graphs.time_series import plot_timeseries
-            data = timepoints_data if timepoints_data is not None else self.spots_df
-            return plot_timeseries(data, metric, stat, categories, band, **kw)
+        self,
+        metric: str = 'speed',
+        stat: str = 'mean',
+        categories: Optional[dict[str, list]] = None,
+        band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
+        timepoints_data: pl.DataFrame = None,
+        **kw,
+    ):
+        from .graph_assembly.graphs.time_series import plot_timeseries
+        data = timepoints_data if timepoints_data is not None else self.spots_df
+        return plot_timeseries(data, metric, stat, categories, band, **kw)
 
 
     def plot_tracks(self, **kw):
@@ -508,8 +509,8 @@ class DataObject(Calculator):
         band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
         categories: Optional[dict[str, list]] = None,
         *,
-        log: bool = False,
-        linear_fit: bool = False,
+        log: bool = True,
+        linear_fit: bool = True,
         timelags_data: pl.DataFrame = None,
         **kw
     ):
@@ -523,10 +524,10 @@ class DataObject(Calculator):
         return plot_msd(data, categories, band, log=log, linear_fit=linear_fit, **kw)
 
 
-    # def plot_turn_angles(self, *, grouping_level: Any = 'highest', **kw):
+    # def plot_turn_angles(self, *, grouping_lvl: Any = 'highest', **kw):
     #     """Plot the turning-angle heatmap from the stored Spots_df."""
     #     from .graph_assembly.graphs.msd._plot import turn_angles
-    #     return turn_angles(self.spots_df, grouping_level=grouping_level, **kw)
+    #     return turn_angles(self.spots_df, grouping_lvl=grouping_lvl, **kw)
 
 
     def plot_directional_distribution_line(self, track_data: pl.DataFrame = None, **kw):

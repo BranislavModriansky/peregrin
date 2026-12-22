@@ -32,53 +32,58 @@ def assign_track_uid(data: pl.DataFrame, uid: str = "track_uid") -> pl.DataFrame
 
 
 
-def get_grouping_level(
+def get_grouping_lvl(
     columns: list[str],
-    grouping_level: str | int | list = "highest",
+    grouping_lvl: str | int | list = "highest",
     *,
     include: str | list[str] | None = None,
     exclude: str | list[str] | None = None,
 ) -> list[str]:
     """Select present category columns at a requested hierarchy level."""
-    includes = [include] if isinstance(include, str) else (include or [])
-    excludes = [exclude] if isinstance(exclude, str) else (exclude or [])
-    categories = [
-        column
-        for column in CATEGORY_COLUMNS
-        if column in columns and column not in excludes
-    ]
+    include = [include] if isinstance(include, str) else (include or [])
+    exclude = [exclude] if isinstance(exclude, str) else (exclude or [])
 
-    if isinstance(grouping_level, int):
-        if grouping_level < 0 or grouping_level >= len(categories):
-            log(
-                f"Grouping level index {grouping_level} is out of bounds "
-                f"for available category columns: {categories}",
-                class_="IndexError",
-            )
-        categories = categories[grouping_level:]
-    elif grouping_level == "highest":
-        categories = categories[-1:] if categories else []
-    elif grouping_level == "lowest":
+    categories = CATEGORY_COLUMNS
+
+    if grouping_lvl in ('none', 'track', 'track_uid'):
+        pass
+    elif grouping_lvl == "highest":
+        categories = categories[-1:]
+    elif grouping_lvl == "lowest":
         categories = categories[1:]
-    elif isinstance(grouping_level, str):
-        if grouping_level not in categories:
+    elif isinstance(grouping_lvl, str):
+        if grouping_lvl not in categories:
             log(
-                f"Grouping level {grouping_level!r} is not present in "
+                f"Grouping level {grouping_lvl!r} is not present in "
                 f"the available category columns: {categories}",
                 class_="ValueError",
             )
-        categories = categories[categories.index(grouping_level):]
-    elif not isinstance(grouping_level, list):
+        categories = categories[categories.index(grouping_lvl):]
+    elif isinstance(grouping_lvl, int):
+        if grouping_lvl < 0 or grouping_lvl >= len(categories):
+            log(
+                f"Grouping level index {grouping_lvl} is out of bounds "
+                f"for available category columns: {categories}",
+                class_="IndexError",
+            )
+        categories = categories[grouping_lvl:]
+    elif not isinstance(grouping_lvl, list):
         log(
-            f"Invalid <grouping_level> value: {grouping_level!r}. Expected "
+            f"Invalid <grouping_lvl> value: {grouping_lvl!r}. Expected "
             "a hierarchy name, integer index, list, 'highest' or 'lowest'.",
             class_="ValueError",
         )
 
+    categories = [
+        column
+        for column in categories
+        if column in columns and column not in exclude
+    ]
     categories.extend(
-        column for column in includes
+        column for column in include
         if column in columns and column not in categories
     )
+
     return categories
 
 

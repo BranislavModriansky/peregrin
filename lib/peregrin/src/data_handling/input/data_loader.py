@@ -16,7 +16,7 @@ from ...computing.units import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
 import io
 
 
-from .metadata_manager import InputDF, Metadata
+from .metadata_manager import PeregrinDF, Metadata
 from .directory_reader import make_tree, FileTree, ensure_cached, is_remote
 
 
@@ -292,7 +292,7 @@ class DataLoader:
     def _attach_metadata(self, result):
         """Attach the per-load Metadata object to the merged result."""
         if isinstance(result, pl.DataFrame):
-            result = InputDF(result, self.metadata)
+            result = PeregrinDF(result, self.metadata)
         elif isinstance(result, dict):
             self._attach_metadata_dict(result)
         return result
@@ -301,7 +301,7 @@ class DataLoader:
         """Attach the per-load Metadata object to all DataFrames in the dictionary."""
         for key, val in node.items():
             if isinstance(val, pl.DataFrame):
-                node[key] = InputDF(val, self.metadata)
+                node[key] = PeregrinDF(val, self.metadata)
             elif isinstance(val, dict):
                 self._attach_metadata_dict(val)
 

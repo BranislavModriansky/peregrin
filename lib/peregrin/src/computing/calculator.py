@@ -302,7 +302,7 @@ class Calculator:
         data: pl.DataFrame,
         subset: list[str] | str | None = None,
         *,
-        grouping_level: str | int | list = "highest",
+        grouping_lvl: str | int | list = "highest",
         **kw,
     ) -> pl.DataFrame:
         """
@@ -323,7 +323,7 @@ class Calculator:
             Each passed metric expands into its descriptive statistics: `*_min`, `*_max`, `*_mean`, `*_median`, `*_sd`,
             and optionally inferential error: `*_sem`, or confidence intervals: `*_ci<level>_low`, `*_ci<level>_high`.
 
-        grouping_level : Literal['highest', 'lowest'] | str | int | list, default='highest'
+        grouping_lvl : Literal['highest', 'lowest'] | str | int | list, default='highest'
             Level(s) at which the data is grouped during time-point statistics computation.
 
             *Additional keyword arguments:*
@@ -350,7 +350,7 @@ class Calculator:
         -------
         pl.DataFrame
             - *category columns*: Any of `set`, `subset`, `group`, `subgroup`, `subsubgroup`.
-            - `grouping_level`: The level at which the data was grouped during time-point statistics computation.
+            - `grouping_lvl`: The level at which the data was grouped during time-point statistics computation.
             - `time_point`: Time point of the observation.
             - `frame`: Frame number of the observation.
 
@@ -377,7 +377,7 @@ class Calculator:
             self.timeinterval,
             data=data,
             subset=subset,
-            grouping_level=grouping_level,
+            grouping_lvl=grouping_lvl,
             **kw,
         )
 
@@ -386,7 +386,7 @@ class Calculator:
         data: pl.DataFrame,
         subset: list[str] | str | None = None,
         *,
-        grouping_level: str | int | list | None = "highest",
+        grouping_lvl: str | int | list | None = "highest",
         **kw,
     ) -> pl.DataFrame:
         """
@@ -404,7 +404,7 @@ class Calculator:
             `MSD_sem`, or confidence intervals `MSD_ciXX_low`, `MSD_ciXX_high`
             - `'directional_change'` **:** `directional_change_mean`, `directional_change_var`.
 
-        grouping_level : Literal['highest', 'lowest'] | str | int | list | None, optional
+        grouping_lvl : Literal['highest', 'lowest'] | str | int | list | None, optional
             Level at which to group the data.
 
             *Additional keyword arguments:*
@@ -454,7 +454,7 @@ class Calculator:
             self.timeinterval,
             data=data,
             subset=subset,
-            grouping_level=grouping_level,
+            grouping_lvl=grouping_lvl,
             **kw,
         )
     
@@ -479,7 +479,7 @@ class Calculator:
         
             *Additional keyword arguments:*
 
-        grouping_level : Any
+        grouping_lvl : Any
             Grouping level to be used when equating the DataFrame.
         inferential_error : bool, optional
             Whether to compute inferential error (SEM).

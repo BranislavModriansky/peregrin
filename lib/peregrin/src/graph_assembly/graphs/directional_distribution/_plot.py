@@ -232,7 +232,7 @@ class Line(_DensMutual):
 
         ax.grid(self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'whitesmoke'))
         ax.set_facecolor(self.kw.get('background', 'white'))
-        self.figure.set_facecolor(self.kw.get('facecolor', 'none'))
+        self.figure.set_facecolor(self.kw.get('backdrop', 'white'))
 
         ax.set_xlabel(self.kw.get('xlabel', 'Direction'), color=self.kw.get('text_color', 'black'))
         ax.set_ylabel(self.kw.get('ylabel', 'von Mises PDF'), color=self.kw.get('text_color', 'black'))
@@ -356,7 +356,7 @@ class Colormesh(_DensMutual):
 
         sm = plt.cm.ScalarMappable(norm=colormesh_norm, cmap=cmap)
         if self.figure is not None:
-            self.figure.set_facecolor(kw.get('facecolor', 'none'))
+            self.figure.set_facecolor(kw.get('backdrop', 'white'))
             cbar = self.figure.colorbar(sm, ax=ax, orientation='horizontal', pad=0.115, fraction=0.045)
             cbar.set_ticks([])
         else:
@@ -445,7 +445,7 @@ class RoseChart:
 
         ax.grid(visible=self.kw.get('grid', True), which='both', color=self.kw.get('grid_color', 'lightgray'))
         ax.set_facecolor(self.kw.get('background', 'white'))
-        self.figure.set_facecolor(self.kw.get('facecolor', 'none'))
+        self.figure.set_facecolor(self.kw.get('backdrop', 'white'))
 
         if self.kw.get('title', None) is not None:
             ax.set_title(self.kw.get('title', ''), color=self.kw.get('text_color', 'black'), fontsize=14, pad=20)
