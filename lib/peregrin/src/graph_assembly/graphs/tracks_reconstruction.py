@@ -160,10 +160,8 @@ class ReconstructTracks:
         self._build_tracks(ax)
         self._finish_axes(ax)
 
-        if (self.figure is not None and
-            self.kw.get('show_cbar', True) and 
-            self.cbar is not None):
-            self.cbar.add_to(self.figure, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
+        if (self.figure is not None and self.kw.get('show_cbar', True) and self.cbar is not None):
+            self.cbar.add_to_fig(self.figure, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
 
         if self.kw.get('no_figure', False):
             return
@@ -258,7 +256,7 @@ class ReconstructTracks:
         fig, ax = self._new_axes(dpi=dpi)
         show_cbar = self.kw.get('show_cbar', True) and self.cbar is not None
         if show_cbar:
-            self.cbar.add_to(fig, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
+            self.cbar.add_to_fig(fig, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
         fig.canvas.draw()
         background = np.asarray(fig.canvas.buffer_rgba()).copy()
         fig.patch.set_visible(False)
@@ -310,7 +308,7 @@ class ReconstructTracks:
             return artists
 
         if self.kw.get('show_cbar', True) and self.cbar is not None:
-            self.cbar.add_to(fig, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
+            self.cbar.add_to_fig(fig, placement=self.kw.get('cbar_placement', 'v-rightbottom'), label=self.kw.get('color_by', None), **self.kw)
 
         anim = _TrackAnimation(
             fig, _draw_frame, frames=n_frames, init_func=lambda: artists,

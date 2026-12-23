@@ -9,7 +9,7 @@ from typing import Optional, Literal, Any
 from ._stats import diffusion_coefficient_label, linear_fit, diffusion_coefficient, band_bounds
 
 from ...formatter import GraphFormatter
-from ...painter import paint
+from ...painter import is_dark, paint, retrieve_cmap, Cbar
 
 from ....messages import log as _log  # log is recognized as a parameter for the logarithmic scale
 from ....utils import ensure_polars, is_empty, map_aliases, round_to_sigfigs
@@ -17,25 +17,84 @@ from ....computing import calculator as calc, select_categories
 
 
 
-class ColormeshMSD:
+class _BaseMSD:
+
+    ALIASES = {
+        'grouping_lvl': ['grouping', 'grouping_level', 'groupby', 'group_by', 'group_level', 'groupby_level'],
+        'figsize': ['fig_size', 'figure_size'],
+        'color_by': ['colour_by', 'colorby', 'colourby', 'cby', 'c_by'],
+        'color': ['colour', 'c'],
+        'alpha': ['a', 'scatter_alpha', 'line_alpha', 'scatteralpha', 'linealpha'],
+        'scatter_size': ['marker_size', 'scattersize', 'markersize'],
+        'scatter_fill': ['marker_fill', 'fill', 'scatterfill', 'markerfill'],
+        'line_style': ['linestyle', 'ls'],
+        'line_width': ['linewidth', 'lw'],
+        'fit_line_style': ['fit_linestyle', 'fitlinestyle', 'fit_ls', 'fitls'],
+        'fit_line_width': ['fit_linewidth', 'fitlinewidth'],
+        'fit_alpha': ['fit_a', 'fitalpha'],
+        'legend_names': ['legendnames', 'legend_labels', 'legendlabels', 'group_labels', 'grouplabels'],
+        'weights': ['weight', 'w', 'fit_weights', 'fitweights'],
+        'nofigure': ['no_fig', 'no_figure']
+    }
 
     def __init__(self):
-        pass
+        self.figure: Optional[plt.Figure] = None
+        self.result: Optional[dict] = None
+        self.kw: dict = {}
+
+    @property
+    def projection(self):
+        return 'cartesian'
+
+
+    def _set_ylim(self, ax: plt.Axes, y_data: np.ndarray, log: bool) -> None:
+        ax.set_ylim(0, np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05)
+
+
+
+
+
+class ColormeshMSD(_BaseMSD):
 
     def __call__(
         self,
         data: pl.DataFrame,
-        categories: Optional[dict[str, list]] = None,
+        category: Optional[dict[str, list]] = None,
         *,
         aggregate: Optional[Literal["mean", "median", "min", "max"] | set[Literal["mean", "median", "min", "max"]]] = "mean",
         bins: int = 60,
         log: bool = True,
+        D_coeff: bool = True,
         **kw,
     ) -> Optional[GraphFormatter]:
+        """Plot tracks' MSDs distribution across time lags, optionally overlayed with a scatter/line 
+        and/or a linear fit for the selected aggregation statistic(s) + a bar chart showing the number of contributing tracks.
 
+        Parameters
+        ----------
+        data : pl.DataFrame
+            Spots DataFrame (output of `calc.spots`).
+        category : dict[str, list], optional
+            Selection of a category which's tracks' MSDs are to be plotted.
+        aggregate : any of {'mean', 'median', 'min', 'max'}, optional
+            Aggregation statistic to compute for the MSDs in the selected category curve.
+        log : bool, default True
+            Use log-log axes. Required for the (`linear_fit`) model.
+        D_coeff : bool, default True
+            Controls whether the D̃ and α are annotated. Requires `linear_fit=True`.
+
+            *additional keyword arguments:*
+
+        weights : str, default 'tracks_contributing'
+            Column name in `data` containing per-track weights for the fit.
+
+        Returns
+        -------
+        Optional[GraphFormatter]
+        """
         data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
 
-        # self.kw = map_aliases(kw, self.ALIASES)
+        self.kw = map_aliases(kw, self.ALIASES)
 
         self.result = {}
         self.figure = None
@@ -44,8 +103,8 @@ class ColormeshMSD:
             _log("Input DataFrame is empty.", class_='EmptyDataError')
             return None
 
-        if categories:
-            data = select_categories(data, categories)
+        if category:
+            data = select_categories(data, category)
 
         # One row per track and lag: each MSD averages that track's valid starts.
         data = calc.equate(
@@ -54,8 +113,6 @@ class ColormeshMSD:
             subset=['MSD'],
             grouping_lvl='track_uid',
         )
-
-        # return data
 
         # TODO: implement into the timelags computation script:
         #
@@ -136,30 +193,31 @@ class ColormeshMSD:
         fraction = counts / totals[:, None]
 
         fig, (ax, ax_n) = plt.subplots(
-            2, 1, figsize=(7, 5), sharex=True,
+            2, 1, figsize=(7, 6), sharex=True,
             height_ratios=[4, 1], layout="constrained",
         )
 
-        mesh = ax.pcolormesh(
+        cmap = retrieve_cmap(kw.get("color", "cherry"))
+
+        ax.pcolormesh(
             lag_edges,
             msd_edges,
             np.ma.masked_equal(fraction, 0).T,
-            cmap=kw.get("color", "viridis"),
+            cmap=cmap,
             shading="auto"
         )
 
-        ax.set_facecolor(kw.get("facecolor", "black"))
+        cmesh_bg = "white"
+        if is_dark(cmap(0)):
+            print("why is it not working")
+            cmesh_bg = "black"
+        ax.set_facecolor(kw.get("background", cmesh_bg))
+        dark_bg = is_dark(cmesh_bg)
 
         if "mean" in aggregate:
-            ax.plot(lags, stats["mean"].to_numpy(), color="#19FFB6", label="Mean", lw=2.5, zorder=6)
+            ax.plot(lags, stats["mean"].to_numpy(), color="#1DB7FF", label="Mean", lw=kw.get("lw", 2.5), zorder=6)
         if "median" in aggregate:
-            ax.plot(lags, stats["median"].to_numpy(), color="#1DB7FF", label="Median", lw=2.5, zorder=5)
-        # if all(x in aggregate for x in ["max", "min"]):
-        #     label = "min-max"
-        # elif "max" in aggregate:
-        #     label = "max"
-        # elif "min" in aggregate:
-        #     label = "min"
+            ax.plot(lags, stats["median"].to_numpy(), color="#19FFB6", label="Median", lw=kw.get("lw", 2.5), zorder=5)
         if "max" in aggregate:
             ax.plot(lags, stats["max"].to_numpy(), color="#28B700", label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
         if "min" in aggregate:
@@ -170,57 +228,43 @@ class ColormeshMSD:
         ax.set_ylabel("Per-track MSD")
         ax.set_title("Distribution of MSD at each time lag")
         if aggregate:
-            ax.legend(loc="lower right", labelcolor="white", facecolor="none", edgecolor="none")
-        fig.colorbar(mesh, ax=[ax, ax_n], label="Fraction of tracks at that lag")
+            ax.legend(loc="lower right", labelcolor="white" if dark_bg else "black", facecolor="none", edgecolor="none")
+
+        # fig.colorbar(mesh, ax=[ax, ax_n], label="Fraction of tracks at that lag")
+
+        ax.set_ylim(1, max(msd_edges) ** 1.05)
 
         hist_bckgrnd = "#F8F8F8"
-        # ax_n.bar(
-        #     lag_edges[:-1], totals, width=np.diff(lag_edges), align="edge",
-        #     color="#8F8F8F", edgecolor=hist_bckgrnd, linewidth=0.3,
-        # )
-        ax_n.plot(lag_edges[:-1], totals, color="dimgrey")
+        ax_n.bar(
+            lag_edges[:-1], 
+            totals, 
+            width=np.diff(lag_edges), 
+            align="edge",
+            color="#808080",
+            edgecolor=hist_bckgrnd, 
+            linewidth=0.3
+        )
+        # ax_n.plot(lag_edges[:-1], totals, color="dimgrey")
         ax_n.set_ylim(0, max(totals) * 1.05)
-        ax_n.fill_between(lag_edges[:-1], totals, hatch=kw.get("hatch", "/" * 8), color="dimgrey", facecolor=hist_bckgrnd)
+        # ax_n.fill_between(lag_edges[:-1], totals, hatch=kw.get("hatch", "/" * 8), color="dimgrey", facecolor=hist_bckgrnd)
         ax_n.set_facecolor(kw.get("facecolor", hist_bckgrnd))
         ax_n.set_xlabel("Time lag")
         ax_n.set_ylabel("Tracks")
+
+        cbar = Cbar(cmap, vmin=fraction.min(), vmax=fraction.max())
+        cbar_options = {**kw, 'ax': (ax, ax_n), 'label': kw.get('color_by', None)}
+        cbar.add_to_ax(
+            ax,
+            placement=kw.get('cbar_placement', 'v-righttop'),
+            **cbar_options,
+        )
 
         self.figure = fig
         self.result = {"track_msds": data, "lag_statistics": stats}
         return GraphFormatter(self)
 
 
-class _LineMSD:
-
-    def __init__(): ...
-
-    def __call__(): ...
-
-
-class MSD:
-    
-    ALIASES = {
-        'grouping_lvl': ['grouping', 'groupby', 'group_by', 'group_level', 'groupby_level'],
-        'figsize': ['figsize', 'figure_size'],
-        'color_by': ['colour_by', 'colorby', 'colourby', 'cby', 'c_by'],
-        'color': ['colour', 'c'],
-        'alpha': ['a', 'scatter_alpha', 'line_alpha', 'scatteralpha', 'linealpha'],
-        'scatter_size': ['marker_size', 'scattersize', 'markersize'],
-        'scatter_fill': ['marker_fill', 'fill', 'scatterfill', 'markerfill'],
-        'line_style': ['linestyle', 'ls'],
-        'line_width': ['linewidth', 'lw'],
-        'fit_line_style': ['fit_linestyle', 'fitlinestyle', 'fit_ls', 'fitls'],
-        'fit_line_width': ['fit_linewidth', 'fitlinewidth'],
-        'fit_alpha': ['fit_a', 'fitalpha'],
-        'legend_names': ['legendnames', 'legend_labels', 'legendlabels', 'group_labels', 'grouplabels'],
-        'weights': ['weight', 'w', 'fit_weights', 'fitweights'],
-        'no_figure': ['no_fig']
-    }
-
-    def __init__(self):
-        self.figure: Optional[plt.Figure] = None
-        self.result: Optional[dict] = None
-        self.kw: dict = {}
+class LineMSD(_BaseMSD):
 
     def __call__(
         self,
@@ -369,10 +413,13 @@ class MSD:
 
                 self._add_line_fit(ax, x_data, y_data, weights, line_color, idx, group_label)
 
-        self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
+        # self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
+        upper = np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05
+        ax.set_ylim(1, upper)
+        
         self._style_axes(ax)
 
-        if self.kw.get('no_figure', False):
+        if self.kw.get('nofigure', False):
             return
         plt.close(self.figure)
         return GraphFormatter(self)
@@ -385,7 +432,7 @@ class MSD:
     @property
     def figsize(self):
         """ Get the figure size (width, height). """
-        return self.kw.get('figsize', (6, 5))
+        return self.kw.get('figsize', (7, 5))
 
 
     # Computation
@@ -447,15 +494,9 @@ class MSD:
 
 
     def _set_ylim(self, ax: plt.Axes, y_vals: np.ndarray, log: bool) -> None:
-        if log:
-            return
-        finite = y_vals[np.isfinite(y_vals)]
-        if finite.size == 0:
-            return
-        miny, maxy = float(np.min(finite)), float(np.max(finite))
-        lower = miny - 0.5 * abs(miny)
-        upper = maxy + 0.05 * abs(maxy) if maxy != 0 else 1.0
-        ax.set_ylim(lower, upper)
+        maxy =  np.max(y_vals)
+        upper = maxy * 1.05
+        ax.set_ylim(0, upper)
 
 
     def _style_axes(self, ax: plt.Axes) -> None:
@@ -476,10 +517,6 @@ class MSD:
             )
             for grid_line in (*ax.get_xgridlines(), *ax.get_ygridlines()):
                 grid_line.set_gid('pg:grid')
-
-        borders = self.kw.get('borders', True)
-        ax.spines['top'].set_visible(borders)
-        ax.spines['right'].set_visible(borders)
 
         handles, _ = ax.get_legend_handles_labels()
         if handles:
@@ -709,4 +746,4 @@ class TurningAngles:
 
 
 
-plot_msd = MSD()
+plot_msd = LineMSD()

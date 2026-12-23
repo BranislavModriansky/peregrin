@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import colorsys
 from dataclasses import dataclass
 import re
 from typing import Any, Iterable, Optional, Tuple, Literal
@@ -11,20 +12,359 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib.colorbar import ColorbarBase
+from matplotlib.transforms import Bbox
 
 from ..messages import log
 
 from .params import GraphParams as GP
 from ..utils import ensure_polars
 
+
+HEX_TYPE = np.array([f"{i:02x}" for i in range(256)], dtype="<U2")
+
+HEX_PATTERN = re.compile(
+    r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|"
+    r"[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+    re.IGNORECASE
+)
+RGB_PATTERN = re.compile(
+    r"^rgb\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
+    re.IGNORECASE
+)
+RGBA_PATTERN = re.compile(
+    r"^rgba\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
+    re.IGNORECASE
+)
+HSL_PATTERN = re.compile(
+    r"^hsl\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
+    re.IGNORECASE)
+
+HSLA_PATTERN = re.compile(
+    r"^hsla\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
+    r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
+    re.IGNORECASE)
+
+OKLCH_PATTERN = re.compile(
+    r"^oklch\(\s*"
+    r"(?:\d*\.?\d+%?|\d*\.?\d+)"
+    r"\s+\d*\.?\d+\s+[-+]?\d*\.?\d+"
+    r"(?:deg|rad|grad|turn)?"
+    r"(?:\s*/\s*\d*\.?\d+%?)?"
+    r"\s*\)$",
+    re.IGNORECASE
+)
+
+_COLOR_PATTERNS = {
+    "hex": HEX_PATTERN,
+    "rgb": RGB_PATTERN,
+    "rgba": RGBA_PATTERN,
+    "hsl": HSL_PATTERN,
+    "hsla": HSLA_PATTERN,
+    "oklch": OKLCH_PATTERN,
+}
+
+
+
+
+
+def _channel_in_range(channel: str) -> bool:
+    if channel.endswith("%"):
+        return 0.0 <= float(channel[:-1]) <= 100.0
+    return 0.0 <= float(channel) <= 255.0
+
+def _alpha_in_range(alpha: str) -> bool:
+    if alpha.endswith("%"):
+        return 0.0 <= float(alpha[:-1]) <= 100.0
+    return 0.0 <= float(alpha) <= 1.0
+
+
+def get_color_format(color: str, ignore_errors=False) -> Optional[str]:
+    """
+    Detect the color format.
+
+    Returns
+    -------
+    str | None 
+        'hex', 'rgb', 'rgba', 'hsl', 'hsla', 'oklch' or None if format could not be detected.
+    """
+    if not isinstance(color, str):
+        if not ignore_errors:
+            log(f"<color> must be a string, got {type(color).__name__}({color}).", class_='TypeError')
+        return None
+
+    color = color.strip()
+
+    for color_format, pattern in _COLOR_PATTERNS.items():
+        if pattern.match(color):
+            if all(_channel_in_range(c) for c in pattern.match(color).groups()):
+                return color_format
+            if not ignore_errors:
+                expected = ""
+                if color_format == "hex":
+                    expected = "valid hex digits (0-9, a-f) in #RGB(A) or #RRGGBB(AA) format"
+                elif color_format == "rgb":
+                    expected = "0-255 or 0%-100% for each RGB channel"
+                elif color_format == "rgba":
+                    expected = "0-255 or 0%-100% for RGB channels, and 0-1 or 0%-100% for alpha"
+                elif color_format == "hsl":
+                    expected = "hue (0-360), saturation (0%-100%), and lightness (0%-100%)"
+                elif color_format == "hsla":
+                    expected = "hue (0-360), saturation (0%-100%), lightness (0%-100%), and alpha (0-1 or 0%-100%)"
+                elif color_format == "oklch":
+                    expected = "lightness (0-1 or 0%-100%), chroma (0-0.4 or 0%-100%), hue (0-360), and optional alpha (0-1 or 0%-100%)"
+                log(f"<color> matches the {color_format} format: '{color}', but values are out of range -> expected: {expected}.", class_='OutOfBoundsError')
+            return None
+    return None
+
+
+def is_color_code(value, ignore_errors=False):
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if mcolors.is_color_like(s):
+        return True
+
+    if get_color_format(s, ignore_errors=ignore_errors) is not None:
+        return True
+    return False
+
+
+def _parse_alpha(value: str) -> float:
+    """Parse a CSS alpha value (0-1 or 0%-100%) into a 0-1 float."""
+    alpha = float(value[:-1]) / 100 if value.endswith("%") else float(value)
+    if not 0 <= alpha <= 1:  # also rejects NaN and inf
+        raise ValueError(f"Alpha value is out of range: {value!r}")
+    return alpha
+
+def _parse_rgb_channel(value: str) -> float:
+    """Parse a CSS RGB channel (0-255 or 0%-100%) into a 0-1 float."""
+    is_percent = value.endswith("%")
+    number = float(value[:-1] if is_percent else value)
+    maximum = 100 if is_percent else 255
+    if not 0 <= number <= maximum:
+        kind = "percentage" if is_percent else "channel"
+        raise ValueError(f"RGB {kind} is out of range: {value!r}")
+    return number / maximum
+
+def _parse_hsl(hue_text: str, saturation_text: str, lightness_text: str):
+    """Parse CSS HSL components into 0-1 RGB channels."""
+    if hue_text.endswith("%"):
+        raise ValueError("HSL hue must be specified in degrees.")
+
+    components = []
+    for name, text, maximum in (
+        ("hue", hue_text, 360),
+        ("saturation", saturation_text, 100),
+        ("lightness", lightness_text, 100),
+    ):
+        number = float(text.rstrip("%"))
+        if not 0 <= number <= maximum:
+            raise ValueError(f"HSL {name} is out of range: {text!r}")
+        components.append(number)
+
+    hue, saturation, lightness = components
+    return colorsys.hls_to_rgb((hue % 360) / 360, lightness / 100, saturation / 100)
+
+def _parse_color_string(color: str):
+    """Return ((r, g, b, a), has_alpha) for a color string."""
+    text = color.strip()
+    if text.lower() == "transparent":
+        return (0.0, 0.0, 0.0, 0.0), True
+
+    if match := RGB_PATTERN.fullmatch(text) or RGBA_PATTERN.fullmatch(text):
+        values = match.groups()
+        rgb = tuple(_parse_rgb_channel(value) for value in values[:3])
+    elif match := HSL_PATTERN.fullmatch(text) or HSLA_PATTERN.fullmatch(text):
+        values = match.groups()
+        rgb = _parse_hsl(*values[:3])
+    else:
+        # Hex codes, named colors, etc. are left to Matplotlib.
+        has_alpha = bool(HEX_PATTERN.fullmatch(text)) and len(text) in (5, 9)
+        return mcolors.to_rgba(text), has_alpha
+
+    has_alpha = len(values) == 4
+    alpha = _parse_alpha(values[3]) if has_alpha else 1.0
+    return (*rgb, alpha), has_alpha
+
+def _parse_color_sequence(color):
+    """Return ((r, g, b, a), has_alpha) for an RGB(A) sequence."""
+    values = tuple(float(value) for value in color)
+
+    # Any channel above 1 means the RGB values are on the 0-255 scale.
+    divisor = 255 if any(value > 1 for value in values[:3]) else 1
+    if not all(0 <= value <= divisor for value in values[:3]):
+        raise ValueError("RGB channels must be between 0 and 1 or between 0 and 255.")
+    rgb = tuple(value / divisor for value in values[:3])
+
+    if len(values) == 3:
+        return (*rgb, 1.0), False
+
+    # Alpha's scale is detected independently of the RGB scale.
+    alpha = values[3] / 255 if values[3] > 1 else values[3]
+    if not 0 <= alpha <= 1:
+        raise ValueError("RGBA alpha must be between 0 and 1 or between 0 and 255.")
+    return (*rgb, alpha), True
+
+def convert_color(
+    color: Any,
+    to: Literal["hex", "rgb", "rgba", "hsl", "hsla"] = "hex",
+    a: Optional[float] = None,
+) -> (
+    str
+    | tuple[int, int, int]
+    | tuple[int, int, int, float]
+    | tuple[float, float, float]
+    | tuple[float, float, float, float]
+):
+    """Convert a Matplotlib or CSS color into the requested color format.
+
+    ``rgb`` values are integer channels in the 0-255 range. ``hsl`` values
+    are hue in degrees and saturation/lightness percentages. Alpha, when
+    returned, is a float in the 0-1 range. ``a`` overrides the input alpha.
+    """
+    if to not in {"hex", "rgb", "rgba", "hsl", "hsla"}:
+        raise ValueError(f"Unsupported output color format: {to!r}")
+
+    if a is not None:
+        a = float(a)
+        if not 0 <= a <= 1:
+            raise ValueError("Alpha must be a finite number between 0 and 1.")
+
+    if mcolors.is_color_like(color):
+        rgba, has_alpha = mcolors.to_rgba(color), False
+    elif isinstance(color, str):
+        rgba, has_alpha = _parse_color_string(color)
+    elif isinstance(color, (tuple, list, np.ndarray)) and len(color) in (3, 4):
+        rgba, has_alpha = _parse_color_sequence(color)
+    else:
+        rgba, has_alpha = mcolors.to_rgba(color), False
+
+    if a is not None:
+        rgba, has_alpha = (*rgba[:3], a), True
+
+    if to == "hex":
+        return mcolors.to_hex(rgba, keep_alpha=has_alpha)
+
+    red, green, blue, alpha = rgba
+    if to in ("rgb", "rgba"):
+        rgb = tuple(round(channel * 255) for channel in (red, green, blue))
+        return rgb if to == "rgb" else (*rgb, alpha)
+
+    hue, lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+    hsl = (hue * 360, saturation * 100, lightness * 100)
+    return hsl if to == "hsl" else (*hsl, alpha)
+
+
+def determine_color_type(color: Any) -> str:
+    """
+    Determine the type of a given color.
+
+    Parameters
+    ----------
+    color : Any
+        Color object.
+
+    Returns
+    -------
+    str
+        One of `'qn_cmap'`, `'ql_cmap'`, `'single'`, or `'unknown'`.
+    """
+    if isinstance(color, str):
+        if color in Dyes.quantitative_cmaps:
+            return 'qn_cmap'
+        if color in Dyes.qualitative_cmaps:
+            return 'ql_cmap'
+        color = color.strip()
+    if mcolors.is_color_like(color):
+        return 'single'
+    return 'unknown'
+
+
+def determine_brightness(color: Any, out_type: type[float] | type[int] | type[bool] | type[str] = float) -> float | int | bool | str:
+    r, g, b = convert_color(color, to="rgb")
+
+    if 0.299 * r + 0.587 * g + 0.114 * b > 127.5:
+        if out_type is str:
+            return "bright"
+        return out_type(1.0)
+    if out_type is str:
+        return "dark"
+    return out_type(0.0)
+
+def is_dark(color: Any) -> bool:
+    return not determine_brightness(color, out_type=bool)
+
+
+
 @dataclass(frozen=True)
 class Dyes:
     """
-    Class holding color options.
+    Class holding color options, including predefined color maps and palettes.
     """
 
-    peregrin_cmap_qn = ('#002288ff', '#2555bdff', '#3e73ceff', '#608dceff', '#a0a376ff', '#bdb74bff', '#cfc532ff', '#eadd24ff', '#ffee00ff', "#fcf4ecff")
-    peregrin_cmap_ql = ('#093190ff', "#97220aff", '#197fdfff', "#c39407ff", '#799adcff', "#ead40cff")
+    # Custom quantitative color maps:
+    cherry = (
+        '#fffcfc', 
+        '#f8a2c5', 
+        '#be2739', 
+        '#4d0000', 
+        '#1a0000'
+    )
+    iceshine = (
+        '#002288', 
+        '#2555bd', 
+        '#3e73ce', 
+        '#608dce', 
+        '#a0a376', 
+        '#bdb74b', 
+        '#cfc532', 
+        '#eadd24', 
+        '#ffee00', 
+        '#fcf4ec'
+    )
+    # Custom qualitative color maps:
+    oceanpm = (
+        '#093190', 
+        '#97220a', 
+        '#197fdf', 
+        '#c39407', 
+        '#799adc', 
+        '#ead40c'
+    )
+    tab_extended = (
+        '#1f77b4', 
+        '#fc9b46', 
+        '#2ca02c', 
+        '#d62728', 
+        '#9467bd', 
+        '#884639',
+        '#e377c2', 
+        '#7f7f7f', 
+        '#bcbd22', 
+        '#17becf', 
+        '#003f5c', 
+        '#f2c94c',
+        '#b3157c', 
+        '#1b7837', 
+        '#ff542e', 
+        '#2f2f2f'
+    )
+
+    cherry_r = tuple(reversed(cherry))
+    iceshine_r = tuple(reversed(iceshine))
+
+    custom_cmaps_qn = ("iceshine", "iceshine_r", "cherry", "cherry_r")
+    custom_cmaps_ql = ("oceanpm", "tab_extended")
+    custom_cmaps = (*custom_cmaps_ql, *custom_cmaps_qn)
 
     _base_quantitative_cmaps = (
         'gist_grey', 'gist_yarg', 'viridis', 'cividis', 'plasma', 'inferno',
@@ -37,68 +377,31 @@ class Dyes:
         'OrRd', 'PuRd', 'RdPu', 'BuPu', 'GnBu', 'PuBu', 'YlGnBu', 'PuBuGn',
         'BuGn', 'YlGn', 'PiYG', 'PRGn', 'BrBG', 'PuOr', 'RdGy', 'RdBu',
         'RdYlBu', 'RdYlGn', 'Spectral', 'coolwarm', 'bwr', 'seismic',
-        'berlin', 'managua', 'vanimo',  # Only available in matplotlib >= 3.10
+        'berlin', 'managua', 'vanimo',  # vanimo is only available in matplotlib >= 3.10
     )
 
-    _quantitative = ["peregrin_qn"]
+    _quantitative = ["iceshine", "iceshine_r", "cherry", "cherry_r"]
+
     for cmap_ in _base_quantitative_cmaps:
         # Skip maps missing from the installed matplotlib version
         if cmap_ not in mpl.colormaps:
             continue
         _quantitative.append(cmap_)
-        if f"{cmap_}_r" in mpl.colormaps:
+        # Append the reversed colormap if available
+        if f"{cmap_}_r" in mpl.colormaps: 
             _quantitative.append(f"{cmap_}_r")
+
     quantitative_cmaps = tuple(dict.fromkeys(_quantitative))
     del _base_quantitative_cmaps, _quantitative
 
     qualitative_cmaps_matplotlib = ('Pastel1', 'Pastel2', 'Paired', 'Accent', 'okabe_ito', 'Dark2', 'Set1', 'Set2', 'Set3', 'tab10', 'tab20', 'tab20b', 'tab20c')
     qualitative_cmaps_seaborn = ("deep", "muted", "bright", "pastel", "dark", "colorblind", "husl", "hsl")
+    qualitative_cmaps = (*custom_cmaps_ql, *qualitative_cmaps_matplotlib, *qualitative_cmaps_seaborn)
 
-    qualitative_cmaps = ("peregrin_ql", *qualitative_cmaps_matplotlib, *qualitative_cmaps_seaborn)
     cmaps = (*quantitative_cmaps, *qualitative_cmaps)
-
-    @staticmethod
-    def determine_color_type(color: Any) -> str:
-        """
-        Determine the type of a given color.
-
-        Parameters
-        ----------
-        color : Any
-            Color object.
-
-        Returns
-        -------
-        str
-            One of `'qn_cmap'`, `'ql_cmap'`, `'single'`, or `'unknown'`.
-        """
-        if isinstance(color, str):
-            if color in Dyes.quantitative_cmaps:
-                return 'qn_cmap'
-            if color in Dyes.qualitative_cmaps:
-                return 'ql_cmap'
-            color = color.strip()
-        if mcolors.is_color_like(color):
-            return 'single'
-        return 'unknown'
 
 
 class ColorGenerator:
-
-    _HEX = np.array([f"{i:02x}" for i in range(256)], dtype="<U2")
-
-    RGB_PATTERN = re.compile(
-        r"^rgb\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
-        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
-        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
-        re.IGNORECASE)
-    
-    RGBA_PATTERN = re.compile(
-        r"^rgba\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
-        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
-        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,"
-        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*\)$",
-        re.IGNORECASE)
 
     @classmethod
     def random_color(
@@ -151,7 +454,7 @@ class ColorGenerator:
             case "hex":
                 alpha_hex = np.full((rgb.shape[0], 1), round(alpha * 255), dtype=np.uint8)
                 rgba = np.hstack((rgb, alpha_hex))
-                parts = cls._HEX[rgba]
+                parts = HEX_TYPE[rgba]
                 out = np.char.add("#", parts[:, 0])
                 out = np.char.add(out, parts[:, 1])
                 out = np.char.add(out, parts[:, 2])
@@ -165,50 +468,11 @@ class ColorGenerator:
                 log(f"Unsupported color code '{code}'. Use one of: 'hex', 'rgb', 'rgba'.", fmt="error", class_='InvalidParameterValueError')
                 return np.array([], dtype=object)
 
-    @classmethod
-    def is_color_code(cls, value, ignore_errors=False):
-        if not isinstance(value, str):
-            return False
-        s = value.strip()
-        if mcolors.is_color_like(s):
-            return True
-
-        def _channel_in_range(channel: str) -> bool:
-            if channel.endswith("%"):
-                return 0.0 <= float(channel[:-1]) <= 100.0
-            return 0.0 <= float(channel) <= 255.0
-
-        def _alpha_in_range(alpha: str) -> bool:
-            if alpha.endswith("%"):
-                return 0.0 <= float(alpha[:-1]) <= 100.0
-            return 0.0 <= float(alpha) <= 1.0
-
-        match = cls.RGB_PATTERN.match(s)
-        if match:
-            if all(_channel_in_range(c) for c in match.groups()):
-                return True
-            if not ignore_errors:
-                log(f"'{s}' has the shape of an rgb() color but values are out of range.", 
-                    "(expected 0-255 or 0%-100% per channel).",
-                    fmt="error", class_='InvalidColorRangeError')
-            return False
-
-        match = cls.RGBA_PATTERN.match(s)
-        if match:
-            *channels, alpha = match.groups()
-            if all(_channel_in_range(c) for c in channels) and _alpha_in_range(alpha):
-                return True
-            if not ignore_errors:
-                log(f"'{s}' has the shape of an rgba() color but values are out of range.", 
-                    "(channels 0-255 or 0%-100%, alpha 0-1 or 0%-100%).",
-                    fmt="error", class_='InvalidColorRangeError')
-            return False
-        return False
 
 class Cmaps:
 
     @classmethod
-    def retrieve_palette(cls, palette: Optional[str | Iterable[tuple | list]] = "peregrin_ql", categories: tuple | list = None) -> dict:
+    def retrieve_palette(cls, palette: Optional[str | Iterable[tuple | list]] = "tab_extended", categories: tuple | list = None) -> dict:
         """
         Retrieve a color palette based on the specified palette name or iterable of colors.
 
@@ -221,14 +485,13 @@ class Cmaps:
 
         Returns
         -------
-        dict
-            A dictionary mapping categories to colors or the palette itself if categories are not provided.
+        dict or palette
+            A category-to-color mapping when categories are provided, otherwise the palette.
         """
-        
-        if palette in ('peregrin_ql', 'default'):
-            palette = Dyes.peregrin_cmap_ql
-        elif palette == 'peregrin_qn':
-            palette = Dyes.peregrin_cmap_qn
+        if isinstance(palette, str) and palette in Dyes.custom_cmaps:
+            palette = getattr(Dyes, palette)
+            if categories is None:
+                return palette
 
         if isinstance(palette, tuple | list):
             if categories is None:
@@ -244,9 +507,9 @@ class Cmaps:
             except ValueError:
                 palette = sns.color_palette(palette)
             except Exception as e:
-                log(f"An error occurred while retrieving palette: <{palette}> -> {str(e)}. Defaulting to 'peregrin_ql' colormap.", 
+                log(f"An error occurred while retrieving palette: <{palette}> -> {str(e)}. Defaulting to 'tab_extended' colormap.", 
                     fmt="warning", class_='PaletteBuilderWarning')
-                palette = cls.retrieve_palette("peregrin_ql")
+                palette = cls.retrieve_palette("tab_extended")
 
             if categories is None:
                 return palette
@@ -272,24 +535,20 @@ class Cmaps:
 
         if isinstance(cmap, mcolors.Colormap):
             return cmap
-
-        if cmap == 'default':
-            cmap = 'peregrin_qn'
         
         # Create a colormap from a qualitative palette if applicable
-        if cmap in Dyes.qualitative_cmaps or cmap == 'peregrin_qn':
+        if cmap in Dyes.qualitative_cmaps or cmap in Dyes.custom_cmaps:
             palette = cls.retrieve_palette(cmap)
             if isinstance(palette, mcolors.Colormap):
                 return palette
             return mcolors.LinearSegmentedColormap.from_list(f'_{cmap}', palette)
-
         try:
             return mpl.colormaps[cmap]
         except Exception as e:
             log(f"Error retrieving colormap '{cmap}': {str(e)}. Available colormaps are: {', '.join(Dyes.cmaps)}",
-                "Defaulting to 'peregrin_qn' colormap.",
+                "Defaulting to 'iceshine' colormap.",
                 fmt="error", class_='PainterError')
-            return cls.retrieve_cmap('peregrin_qn')
+            return cls.retrieve_cmap('iceshine')
 
 
     @staticmethod
@@ -321,7 +580,7 @@ class Cmaps:
             return plt.Normalize(0.0, 1.0), np.array([])
 
     @classmethod
-    def showcase_colormaps(cls, *, which: str = "quantitative", **kwargs) -> plt.Figure:
+    def showcase_cmaps(cls, *, which: str = "quantitative", **kwargs) -> plt.Figure:
         text_color = kwargs.get('text_color', 'black')
 
         if kwargs.get('cmaps') is None:
@@ -364,22 +623,31 @@ class Cbar:
 
     # Placement presets for the colorbar within the figure.
     PLACEMENTS = {
-        'h-bottom':      {'x': 'left',   'y':  0.00,     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.00,  'y_offset': 0.00,  'ticks_position': 'bottom'},
-        'h-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
-        'h-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'top',     'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
-        'h-top':         {'x': 'left',   'y': 'top',     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.00,  'y_offset': 0.12,  'ticks_position': 'bottom'},
-        'h-righttop':    {'x': 'right',  'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'top',     'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
-        'h-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'bottom'},
-        'v-right':       {'x': 'right',  'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
-        'v-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
-        'v-righttop':    {'x': 'right',  'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'top',     'x_offset':  0.05,  'y_offset': 0.00,  'ticks_position': 'right'},
-        'v-left':        {'x': 'left',   'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'},
-        'v-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'},
-        'v-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'top',     'x_offset': -0.05,  'y_offset': 0.00,  'ticks_position': 'left'}
+        'h-bottom':      {'x': 'left',   'y':  0.00,     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.000,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.025,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'left',   'va': 'top',     'x_offset': -0.025,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-top':         {'x': 'left',   'y': 'top',     'width': 'width',  'height':  0.04,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.000,  'y_offset': 0.12,  'ticks_position': 'bottom'},
+        'h-righttop':    {'x': 'right',  'y': 'top',     'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'top',     'x_offset':  0.025,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'h-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.25,    'height':  0.08,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.025,  'y_offset': 0.00,  'ticks_position': 'bottom'},
+        'v-right':       {'x': 'right',  'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'right',  'va': 'bottom',  'x_offset':  0.025,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-rightbottom': {'x': 'right',  'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'bottom',  'x_offset':  0.025,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-righttop':    {'x': 'right',  'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'right',  'va': 'top',     'x_offset':  0.025,  'y_offset': 0.00,  'ticks_position': 'right'},
+        'v-left':        {'x': 'left',   'y': 'bottom',  'width':  0.03,    'height': 'height',  'ha': 'left',   'va': 'bottom',  'x_offset': -0.025,  'y_offset': 0.00,  'ticks_position': 'left'},
+        'v-leftbottom':  {'x': 'left',   'y': 'bottom',  'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'bottom',  'x_offset': -0.025,  'y_offset': 0.00,  'ticks_position': 'left'},
+        'v-lefttop':     {'x': 'left',   'y': 'top',     'width':  0.06,    'height':  0.25,     'ha': 'left',   'va': 'top',     'x_offset': -0.025,  'y_offset': 0.00,  'ticks_position': 'left'}
     }
 
     # Default figure sizes (inches) for the standalone colorbar.
     STANDALONE_FIGSIZE = {'horizontal': (4, 1.5), 'vertical': (1.5, 4)}
+
+
+    @property
+    def placement_params(
+        self, 
+        placement: Literal['h-bottom', 'h-leftbottom','h-lefttop', 'h-top', 'h-righttop', 'h-rightbottom', 
+                           'v-right', 'v-rightbottom', 'v-righttop', 'v-left', 'v-leftbottom', 'v-lefttop']
+    ) -> dict:
+        return self.PLACEMENTS[placement]
 
 
     def __init__(self, cmap, vmin, vmax, *, norm = None):
@@ -402,9 +670,16 @@ class Cbar:
         self.norm = plt.Normalize(vmin=vmin, vmax=vmax) if norm is None else norm
 
 
-    def add_to(self, fig, placement: str | dict = 'v-right', **kw) -> plt.Figure:
+    # TODO: review add_to_fig method:
+    def add_to_fig(
+        self, 
+        fig, 
+        placement: Literal['h-bottom', 'h-leftbottom','h-lefttop', 'h-top', 'h-righttop', 'h-rightbottom',
+                           'v-right', 'v-rightbottom', 'v-righttop', 'v-left', 'v-leftbottom', 'v-lefttop'] | dict = 'v-right', 
+        **kw
+    ) -> plt.Figure:
         """ 
-        Add the colorbar to an existing figure, positioned relative to one of its axes.
+        Add the colorbar to an existing figure, reserving space with Matplotlib.
 
         Parameters:
         -----------
@@ -424,12 +699,57 @@ class Cbar:
             Font weight for the colorbar labels.
         n_ticks : int, optional
             Number of ticks on the colorbar.
+        ax : matplotlib.axes.Axes or iterable of Axes, optional
+            Axes whose layout should make room for the colorbar. Defaults to the
+            axes selected by ``ax_index`` (zero by default).
 
         Returns:
         --------
         plt.Figure
             The figure containing the added colorbar.
         """
+        if fig is None:
+            log("Figure must be provided when adding colorbar.", fmt="error", class_='ValueError')
+
+        axes = kw.pop('ax', None)
+        ax_index = kw.pop('ax_index', 0)
+        if axes is None:
+            figure_axes = [axis for axis in fig.axes if axis.get_gid() != 'pg:cbar']
+            if not figure_axes:
+                log("Figure must contain at least one axes for the colorbar.", fmt="error", class_='ValueError')
+            axes = (figure_axes[ax_index],)
+        elif isinstance(axes, plt.Axes):
+            axes = (axes,)
+        else:
+            axes = tuple(axes)
+
+        self.add_to_ax(*axes, placement=placement, **kw)
+        plt.close(fig)
+        return fig
+
+    # TODO: review add_to_ax method, enable parsing overrides for placement and other kwargs:
+    def add_to_ax(
+        self, 
+        *ax, 
+        placement: Literal['h-bottom', 'h-leftbottom','h-lefttop', 'h-top', 'h-righttop', 'h-rightbottom',
+                           'v-right', 'v-rightbottom', 'v-righttop', 'v-left', 'v-leftbottom', 'v-lefttop'] | dict = 'v-right', 
+        **kw
+    ) -> plt.Axes:
+        """
+        Add the colorbar to one or more axes, reserving space through Matplotlib.
+
+        The axes must belong to the same figure. The first axes is returned;
+        the colorbar axes is available as ``self.cbar_ax``.
+        """
+        if not ax:
+            log("At least one axes must be provided when adding a colorbar.", fmt="error", class_='ValueError')
+        if any(not isinstance(axis, plt.Axes) for axis in ax):
+            log("All arguments must be Matplotlib axes.", fmt="error", class_='ValueError')
+
+        fig = ax[0].figure
+        if any(axis.figure is not fig for axis in ax):
+            log("All axes must belong to the same figure.", fmt="error", class_='ValueError')
+
         if isinstance(placement, str):
             try:
                 self.o = 'vertical' if placement.startswith('v-') else 'horizontal'
@@ -437,17 +757,75 @@ class Cbar:
             except KeyError:
                 log(f"<placement> = '{placement}' not found in placements.", fmt="error", class_='KeyError')
         elif isinstance(placement, dict):
-            self.o, self.p = self._assemble_placement()
+            self.o, self.p = self._assemble_placement(dict(placement))
         else:
             log(f"Invalid type for placement: {type(placement)}. Must be a string or a dictionary.", fmt="error", class_='ValueError')
-        
-        if fig is None:
-            log("Figure must be provided when adding colorbar.", fmt="error", class_='ValueError')
 
-        ax_pos, n_ticks = self.get_cbar_ax_placement(fig, **kw)
-        self._place_cbar(fig, ax_pos, n_ticks, **kw)
-        plt.close(fig)
-        return fig
+        fig.canvas.draw()
+        positions = [axis.get_position().bounds for axis in ax]
+        left = min(position[0] for position in positions)
+        bottom = min(position[1] for position in positions)
+        right = max(position[0] + position[2] for position in positions)
+        top = max(position[1] + position[3] for position in positions)
+        bounds = (left, bottom, right - left, top - bottom)
+
+        if self.o == 'vertical':
+            location = self.p['x'] if self.p['x'] in ('left', 'right') else (
+                'left' if self.p['ha'] == 'left' else 'right'
+            )
+            thickness = self._resolve(self.p['width'], bounds)
+            fraction = thickness / bounds[2]
+            length = self._resolve(self.p['height'], bounds)
+            span = bounds[3]
+            pad = abs(self._resolve(self.p['x_offset'], bounds)) / bounds[2]
+        else:
+            location = self.p['y'] if self.p['y'] in ('top', 'bottom') else (
+                'top' if self.p['va'] == 'top' else 'bottom'
+            )
+            thickness = self._resolve(self.p['height'], bounds)
+            fraction = thickness / bounds[3]
+            length = self._resolve(self.p['width'], bounds)
+            span = bounds[2]
+            pad = abs(self._resolve(self.p['y_offset'], bounds)) / bounds[3]
+
+        shrink = min(1.0, length / span)
+        figure_width, figure_height = fig.get_size_inches()
+        aspect = (
+            length * figure_height / (thickness * figure_width)
+            if self.o == 'vertical'
+            else length * figure_width / (thickness * figure_height)
+        )
+        if self.o == 'vertical':
+            align = 0.0 if self.p['va'] == 'bottom' else 1.0 if self.p['va'] == 'top' else 0.5
+            anchor = (0.0, align)
+            panchor = (0.0 if location == 'left' else 1.0, align)
+        else:
+            align = 0.0 if self.p['ha'] == 'left' else 1.0 if self.p['ha'] == 'right' else 0.5
+            anchor = (align, 0.0 if location == 'bottom' else 1.0)
+            panchor = anchor
+
+        options = {
+            'location': location,
+            'fraction': fraction,
+            'pad': pad,
+            'shrink': shrink,
+            'aspect': aspect,
+            'anchor': anchor,
+            'panchor': panchor,
+        }
+        for key in ('fraction', 'pad', 'shrink', 'aspect', 'anchor', 'panchor'):
+            if key in kw:
+                options[key] = kw[key]
+
+        colorbar = fig.colorbar(
+            mpl.cm.ScalarMappable(norm=self.norm, cmap=self.cmap),
+            ax=ax,
+            **options,
+        )
+        n_ticks = kw.get('n_ticks', 5 if options['shrink'] > 0.5 else 3)
+        self._style_cbar(colorbar, n_ticks, **kw)
+        self._size_cbar_axes(colorbar, thickness, length)
+        return ax[0]
 
 
     def get_standalone(self, figsize: tuple = None, *, cbar_sze: tuple = (6, 0.15), orientation: str = 'vertical', **kw) -> plt.Figure:
@@ -491,14 +869,44 @@ class Cbar:
         """Create the colorbar axes on `fig` at `ax_pos` and annotate it."""
         self.fig = fig
         self.cbar_ax = fig.add_axes(ax_pos)
+        cbar = ColorbarBase(self.cbar_ax, cmap=self.cmap, norm=self.norm, orientation=self.o)
+        self._style_cbar(cbar, n_ticks, **kw)
+        return cbar
+
+
+    def _style_cbar(self, cbar, n_ticks, **kw):
+        """Apply the shared appearance and annotations to a colorbar."""
+        self.fig = cbar.ax.figure
+        self.cbar_ax = cbar.ax
         # Tagged on the axes: the gradient (QuadMesh) is rasterized into an <image> that loses its own gid.
         self.cbar_ax.set_gid('pg:cbar')
-        cbar = ColorbarBase(self.cbar_ax, cmap=self.cmap, norm=self.norm, orientation=self.o)
         # cbar.ax.spines['frame'].set_color(GP.get['frame_color'])
         for spine in cbar.ax.spines.values():
             spine.set_color(GP.get['frame_color'])
         self._annotate_cbar(cbar, n_ticks, **kw)
         return cbar
+
+
+    def _size_cbar_axes(self, cbar, thickness, length):
+        """Keep the colorbar axes at the normalized size requested by its preset."""
+        cbar.ax.set_aspect('auto')
+
+        def locate_cbar(ax, renderer):
+            position = ax.get_position(original=True)
+            if self.o == 'vertical':
+                x = position.x0
+                y = position.y1 - length if self.p['va'] == 'top' else position.y0
+                if self.p['va'] not in ('top', 'bottom'):
+                    y = position.y0 + (position.height - length) / 2
+                return Bbox.from_bounds(x, y, thickness, length)
+
+            y = position.y0
+            x = position.x1 - length if self.p['ha'] == 'right' else position.x0
+            if self.p['ha'] not in ('left', 'right'):
+                x = position.x0 + (position.width - length) / 2
+            return Bbox.from_bounds(x, y, length, thickness)
+
+        cbar.ax.set_axes_locator(locate_cbar)
     
 
     def _annotate_cbar(self, cbar, n_ticks, **kw):
@@ -656,7 +1064,7 @@ class Painter:
         else:
             log(f"Invalid color parameter: {color}. Must be either a valid color name, hex code, or one of ['random', 'random greys'].", 
                 fmt="error", class_='InvalidParameterValueError')
- 
+            
 
     @classmethod
     def _color_by(
@@ -723,7 +1131,7 @@ class Painter:
             **kw
         ) -> Any:
 
-        palette = 'peregrin_ql' if color == 'default' else color
+        color = 'tab_extended' if color == 'default' else color
 
         if isinstance(color_by, list):
             categories = pl.concat([data[[c for c in color_by]]], how='horizontal')
@@ -738,20 +1146,20 @@ class Painter:
         else:
             categories = data[color_by].drop_nulls().unique(maintain_order=True).to_list()
 
-        if isinstance(palette, str):
-            if palette not in Dyes.cmaps:
-                log(f"Colormap '{palette}' was not recognized. Defaulting to the 'peregrin_ql' colormap. "
+        if isinstance(color, str):
+            if color not in Dyes.cmaps:
+                log(f"Colormap '{color}' was not recognized. Defaulting to the 'tab_extended' colormap. "
                     "To paint categorical variables, choose from the selected colormaps, including qualitative: "
                     f"{', '.join(Dyes.qualitative_cmaps)}, or quantitative: {', '.join(Dyes.quantitative_cmaps)}",
                     fmt="warning", class_='PainterWarning')
-                palette = 'peregrin_ql'
-            mapped_colors = retrieve_palette(palette, categories)
-        elif isinstance(palette, list):
-            mapped_colors = retrieve_palette(palette, categories)
-        elif isinstance(palette, dict):
-            mapped_colors = palette
+                color = 'tab_extended'
+            mapped_colors = retrieve_palette(color, categories)
+        elif isinstance(color, list):
+            mapped_colors = retrieve_palette(color, categories)
+        elif isinstance(color, dict):
+            mapped_colors = color
         else:
-            log(f"Invalid palette type: {type(palette)}. Must be str, list, or dict.", fmt="error", class_='PainterError')
+            log(f"Invalid color type: {type(color)}. Must be str, list, or dict.", fmt="error", class_='PainterError')
 
         # Vectorized value -> color mapping; unmapped/null values fall back to black.
         match kw.get('return_', 'dict'):
@@ -776,13 +1184,14 @@ class Painter:
             **kw
         ) -> np.ndarray | dict:
 
-        cmap_name = 'peregrin_qn' if color == 'default' else color
-        if cmap_name not in Dyes.quantitative_cmaps:
-            log(f"Colormap '{cmap_name}' is not a recognized quantitative colormap. "
-                f"Defaulting to 'peregrin_qn'. Supported colormaps include: {', '.join(Dyes.quantitative_cmaps)}.", 
+        color = 'iceshine' if color == 'default' else color
+
+        if color not in Dyes.quantitative_cmaps:
+            log(f"Colormap '{color}' is not a recognized quantitative colormap. "
+                f"Defaulting to 'iceshine'. Supported colormaps include: {', '.join(Dyes.quantitative_cmaps)}.", 
                 fmt="warning", class_='PainterWarning')
-            cmap_name = 'peregrin_qn'
-        cmap = retrieve_cmap(cmap_name)
+            color = 'peregrin_qn'
+        cmap = retrieve_cmap(color)
 
         vmin = kw.get('vmin', None)
         vmax = kw.get('vmax', None)
@@ -803,19 +1212,19 @@ class Painter:
             # RGBA (N,4) float array — far cheaper downstream than an object column.
             if kw.get('get_params', False):
                 out.update({
-                    'cmap': cmap_name,
+                    'cmap': color,
                     'norm': norm,
                     'vals': vals
                 })
             # Include a colorbar instance if requested.
             if kw.get('get_cbar', False):
-                cbar = Cbar(cmap, vmin = vmin, vmax = vmax, norm = norm)
+                cbar = Cbar(retrieve_cmap(color), vmin = vmin, vmax = vmax, norm = norm)
                 out['cbar'] = cbar
 
             return out if len(out) > 1 else out['colors']
         
         except Exception as e:
-            log(f"Error applying quantitative colormap: '{cmap}' to data: {e}", fmt="error", class_='PainterError')
+            log(f"Error applying quantitative colormap: '{color}' to data: {e}", fmt="error", class_='PainterError')
 
 
 retrieve_palette = Cmaps.retrieve_palette
@@ -825,8 +1234,7 @@ scale_cmap = Cmaps.scale_cmap
 color_generator = ColorGenerator()
 random_color = color_generator.random_color
 random_grey = color_generator.random_grey
-is_color_code = color_generator.is_color_code
 
 paint = Painter().paint
 
-determine_color_type = Dyes.determine_color_type
+__all__ = [name for name in globals() if not name.startswith('_')]
