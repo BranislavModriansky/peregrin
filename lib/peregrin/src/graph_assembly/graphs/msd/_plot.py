@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 from typing import Optional, Literal, Any
 
-from ._stats import diffusion_coefficient_label, linear_fit, diffusion_coefficient, band_bounds
+from ._stats import diffusion_coefficient_label, linear_fit, diffusion_coefficient, band_bounds, linear_model
 
 from ...formatter import GraphFormatter
 from ...painter import is_dark, paint, retrieve_cmap, Cbar
@@ -39,16 +39,38 @@ class _BaseMSD:
 
     def __init__(self):
         self.figure: Optional[plt.Figure] = None
-        self.result: Optional[dict] = None
+        self.result: dict = {}
         self.kw: dict = {}
 
     @property
     def projection(self):
         return 'cartesian'
 
-
     def _set_ylim(self, ax: plt.Axes, y_data: np.ndarray, log: bool) -> None:
-        ax.set_ylim(0, np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05)
+        y_min = self.kw.get('y_min', 0.1)
+        y_max = self.kw.get('y_max', np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05)
+        ax.set_ylim(y_min, y_max)
+
+    def _D_coeff_annotation(self, ax: plt.Axes, text: str, color: Any, idx: int = 0) -> plt.Text:
+        """Place a per-group fit annotation, stacked in the bottom-right corner.
+
+        MSD curves increase with lag, so the lower-right region is empty and
+        keeps the annotations clear of the (upper-left) legend.
+        """
+        y = 0.97 - idx * 0.05
+        return ax.text(
+            0.03, 
+            y, 
+            text, 
+            transform=ax.transAxes, 
+            color=color,
+            fontsize=8, 
+            fontweight='bold',
+            verticalalignment='top', 
+            horizontalalignment='left',
+            zorder=8
+        )
+
 
 
 
@@ -59,10 +81,10 @@ class ColormeshMSD(_BaseMSD):
     def __call__(
         self,
         data: pl.DataFrame,
-        category: Optional[dict[str, list]] = None,
+        category: Optional[dict[str, str | list[str]]] = None,
         *,
-        aggregate: Optional[Literal["mean", "median", "min", "max"] | set[Literal["mean", "median", "min", "max"]]] = "mean",
-        bins: int = 60,
+        aggregate: Optional[Literal["mean", "median", "min", "max"] | list[Literal["mean", "median", "min", "max"]]] = None,
+        bins: int = 25,
         log: bool = True,
         D_coeff: bool = True,
         **kw,
@@ -95,9 +117,6 @@ class ColormeshMSD(_BaseMSD):
         data = ensure_polars(data).clone() if data is not None else pl.DataFrame()
 
         self.kw = map_aliases(kw, self.ALIASES)
-
-        self.result = {}
-        self.figure = None
 
         if is_empty(data):
             _log("Input DataFrame is empty.", class_='EmptyDataError')
@@ -138,25 +157,25 @@ class ColormeshMSD(_BaseMSD):
 
         # One row per time lag, sorted (group_by does not keep order)
 
-        if not isinstance(aggregate, set):
-            aggregate = set(aggregate)
-        if not aggregate.issubset({"mean", "median", "min", "max", None}):
-            _log(f"Invalid <aggregate> parameter: {aggregate}. Accepted values are any of: 'mean', 'median', 'min', 'max'.", class_='ValueError')
-
         if is_empty(data):
             _log("No finite positive track MSDs are available to plot.", class_='EmptyDataError')
             return None
 
         agg = [pl.len().alias("n")]
-        if "mean" in aggregate:
-            agg.append(pl.col("MSD").mean().alias("mean"))
-        if "median" in aggregate:
-            agg.append(pl.col("MSD").median().alias("median"))
-        if "min" in aggregate:
-            agg.append(pl.col("MSD").min().alias("min"))
-        if "max" in aggregate:
-            agg.append(pl.col("MSD").max().alias("max"))
 
+        if not isinstance(aggregate, list):
+            aggregate = [aggregate]
+        if any(agg_stat not in {"mean", "median", "min", "max", None} for agg_stat in aggregate):
+            _log(f"Invalid <aggregate> parameter: {aggregate}. Accepted values are any of: 'mean', 'median', 'min', 'max'.", class_='ValueError')
+
+        for i, stat in enumerate(aggregate):
+            if stat is None:
+                aggregate.pop(i)
+                continue
+            agg.append(getattr(pl.col("MSD"), stat)().alias(stat))
+        if "mean" not in aggregate and D_coeff:
+            agg.append(getattr(pl.col("MSD"), "mean")().alias("mean"))
+        
         stats = (
             data.group_by("time_lag")
             .agg(agg)
@@ -209,30 +228,48 @@ class ColormeshMSD(_BaseMSD):
 
         cmesh_bg = "white"
         if is_dark(cmap(0)):
-            print("why is it not working")
             cmesh_bg = "black"
         ax.set_facecolor(kw.get("background", cmesh_bg))
         dark_bg = is_dark(cmesh_bg)
 
+        lc = cmap.reversed()(0)
+
         if "mean" in aggregate:
-            ax.plot(lags, stats["mean"].to_numpy(), color="#1DB7FF", label="Mean", lw=kw.get("lw", 2.5), zorder=6)
+            # ax.plot(lags, stats["mean"].to_numpy(), color="#19FFB6", label="Mean", lw=kw.get("lw", 2.5), zorder=6)
+            ax.plot(lags, stats["mean"].to_numpy(), color=lc, label="Mean", lw=kw.get("lw", 2.5), zorder=6)
         if "median" in aggregate:
-            ax.plot(lags, stats["median"].to_numpy(), color="#19FFB6", label="Median", lw=kw.get("lw", 2.5), zorder=5)
+            # ax.plot(lags, stats["median"].to_numpy(), color="#1DB7FF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
+            # ax.plot(lags, stats["median"].to_numpy(), color="#0E9FFF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
+            ax.plot(lags, stats["median"].to_numpy(), color="#2798EF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
+
+        c_ = "lightgrey" if dark_bg else "#242424"
         if "max" in aggregate:
-            ax.plot(lags, stats["max"].to_numpy(), color="#28B700", label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
+            # ax.plot(lags, stats["max"].to_numpy(), color="#28B700", label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
+            ax.plot(lags, stats["max"].to_numpy(), color=c_, label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
         if "min" in aggregate:
-            ax.plot(lags, stats["min"].to_numpy(), color="#28B700", label="min" if "max" not in aggregate else "", ls="--", zorder=3)
+            ax.plot(lags, stats["min"].to_numpy(), color=c_, label="min" if "max" not in aggregate else "", ls="--", zorder=3)
+        
         if log:
             ax.set_xscale("log")  # shared with ax_n
             ax.set_yscale("log")
-        ax.set_ylabel("Per-track MSD")
-        ax.set_title("Distribution of MSD at each time lag")
+
+        ax.set_ylabel(f"MSD [{calc.get_units("MSD")}]")
+        ax.set_title("MSD distribution per time lag", weight="bold")
         if aggregate:
             ax.legend(loc="lower right", labelcolor="white" if dark_bg else "black", facecolor="none", edgecolor="none")
 
-        # fig.colorbar(mesh, ax=[ax, ax_n], label="Fraction of tracks at that lag")
+        self._set_ylim(ax, msd_edges, log)
 
-        ax.set_ylim(1, max(msd_edges) ** 1.05)
+        slope, intercept, _, _ = linear_model(lags, stats["mean"].to_numpy(), totals)
+        D = diffusion_coefficient(slope)
+        self._D_coeff_annotation(ax, diffusion_coefficient_label(D), lc)
+
+        sig_figs = self.kw.get('roundresult', 4)
+        self.result = {
+            'slope': round_to_sigfigs(slope, sig_figs),
+            'intercept': round_to_sigfigs(intercept, sig_figs),
+            'diffusion_coefficient': round_to_sigfigs(D, sig_figs)
+        }
 
         hist_bckgrnd = "#F8F8F8"
         ax_n.bar(
@@ -244,15 +281,14 @@ class ColormeshMSD(_BaseMSD):
             edgecolor=hist_bckgrnd, 
             linewidth=0.3
         )
-        # ax_n.plot(lag_edges[:-1], totals, color="dimgrey")
         ax_n.set_ylim(0, max(totals) * 1.05)
-        # ax_n.fill_between(lag_edges[:-1], totals, hatch=kw.get("hatch", "/" * 8), color="dimgrey", facecolor=hist_bckgrnd)
         ax_n.set_facecolor(kw.get("facecolor", hist_bckgrnd))
-        ax_n.set_xlabel("Time lag")
-        ax_n.set_ylabel("Tracks")
+        ax_n.tick_params(axis="y", length=0)
+        ax_n.set_xlabel(f"Time lag [{calc.get_units('time_lag')}]")
+        ax_n.set_ylabel("Tracks\ncontributing")
 
         cbar = Cbar(cmap, vmin=fraction.min(), vmax=fraction.max())
-        cbar_options = {**kw, 'ax': (ax, ax_n), 'label': kw.get('color_by', None)}
+        cbar_options = {**kw, 'label': 'Fraction of tracks'}
         cbar.add_to_ax(
             ax,
             placement=kw.get('cbar_placement', 'v-righttop'),
@@ -269,7 +305,7 @@ class LineMSD(_BaseMSD):
     def __call__(
         self,
         data: pl.DataFrame,
-        categories: Optional[dict[str, list]] = None,
+        categories: Optional[dict[str, str | list[str]]] = None,
         band: Optional[Literal['sd', 'sem', 'min-max', 'ci']] = None,
         *,
         log: bool = True,
@@ -306,11 +342,9 @@ class LineMSD(_BaseMSD):
 
         self.kw = map_aliases(kw, self.ALIASES)
 
-        self.result = {}
-        self.figure = None
-
         if is_empty(data):
             _log("Input DataFrame is empty.", class_='EmptyDataError')
+            return None
         
         if categories:
             data = select_categories(data, categories)
@@ -414,8 +448,9 @@ class LineMSD(_BaseMSD):
                 self._add_line_fit(ax, x_data, y_data, weights, line_color, idx, group_label)
 
         # self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
-        upper = np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05
-        ax.set_ylim(1, upper)
+        # upper = np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05
+        # ax.set_ylim(1, upper)
+        self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
         
         self._style_axes(ax)
 
@@ -426,17 +461,10 @@ class LineMSD(_BaseMSD):
 
 
     @property
-    def projection(self):
-        return 'cartesian'
-
-    @property
     def figsize(self):
         """ Get the figure size (width, height). """
         return self.kw.get('figsize', (7, 5))
 
-
-    # Computation
-    # ------------
 
     def _required_cols(self, band: Optional[str] = None) -> list[str]:
         """Columns the plot needs; recompute via calc if any are missing."""
@@ -458,17 +486,11 @@ class LineMSD(_BaseMSD):
         return required
 
 
-    # Colors
-    # -------
-
     def _build_color_map(self, data: pl.DataFrame, group_keys: list[str]) -> dict[Any, Any]:
         """One color per group, via the painter (or a supplied color_by)."""
         colors = paint(data, color_by = group_keys, color = self.kw.get('color', 'default'))
         return colors
 
-    
-    # Styling
-    # --------
 
     def _get_group_names(self, group_data: pl.DataFrame, name: str, group_keys: list[str]) -> tuple[str, str]:
         """ Return group names and legend labels for a given group. """
@@ -486,22 +508,16 @@ class LineMSD(_BaseMSD):
 
     def _set_axis_labels(self, ax: plt.Axes) -> None:
         ax.set_xlabel(
-            f"Time lag [{calc.metadata['timeunits']}²]", fontsize=11, labelpad=15
+            f"Time lag [{calc.get_units('time_point')}]", fontsize=11, labelpad=15
         ).set_gid('pg:xlabel')
         ax.set_ylabel(
-            f"MSD [{calc.metadata['spatialunits']}²]", fontsize=11, labelpad=15
+            f"MSD [{calc.get_units('MSD')}]", fontsize=11, labelpad=15
         ).set_gid('pg:ylabel')
-
-
-    def _set_ylim(self, ax: plt.Axes, y_vals: np.ndarray, log: bool) -> None:
-        maxy =  np.max(y_vals)
-        upper = maxy * 1.05
-        ax.set_ylim(0, upper)
 
 
     def _style_axes(self, ax: plt.Axes) -> None:
         ax.set_title(
-            self.kw.get('title', 'Mean squared displacement'),
+            self.kw.get('title', 'MSD average per time lag'),
             color=self.kw.get('text_color', 'black'),
             fontsize=self.kw.get('title_fontsize', 14),
             fontweight=self.kw.get('title_fontweight', 'bold'),
@@ -520,7 +536,7 @@ class LineMSD(_BaseMSD):
 
         handles, _ = ax.get_legend_handles_labels()
         if handles:
-            legend = ax.legend(frameon=False, loc='best')
+            legend = ax.legend(frameon=False, loc='lower right')
             for idx, legend_line in enumerate(legend.get_lines()):
                 legend_line.set_gid(f'pg:msd-category-{idx}-series-legend')
 
@@ -619,9 +635,6 @@ class LineMSD(_BaseMSD):
         return {'gid': gids, 'shared_controls': shared_controls}
 
 
-    # Linear fit
-    # -----------
-
     def _add_line_fit(self, ax, x_data, y_data, weights, line_color, idx, group_label):
 
         slope, intercept, D, x_fit, y_fit = linear_fit(x_data, y_data, weights, label = group_label)
@@ -644,23 +657,29 @@ class LineMSD(_BaseMSD):
         }
 
         if self.kw.get('diffusion_coefficient', True):
-            self._annotate_fit(ax, idx, line_color, diffusion_coefficient_label(D))
+            annotation = self._D_coeff_annotation(ax, diffusion_coefficient_label(D), line_color, idx)
+            annotation.set_gid(f'pg:msd-category-{idx}-diffusion')
 
 
-    def _annotate_fit(self, ax: plt.Axes, idx: int, color: Any, text: str) -> None:
-        """Place a per-group fit annotation, stacked in the bottom-right corner.
+    # def _annotate_fit(self, ax: plt.Axes, idx: int, color: Any, text: str) -> None:
+    #     """Place a per-group fit annotation, stacked in the bottom-right corner.
 
-        MSD curves increase with lag, so the lower-right region is empty and
-        keeps the annotations clear of the (upper-left) legend.
-        """
-        y = 0.03 + idx * 0.05
-        annotation = ax.text(
-            0.97, y, text, transform=ax.transAxes, color=color,
-            fontsize=8, fontweight='bold',
-            verticalalignment='bottom', horizontalalignment='right',
-            zorder=8, alpha=1,
-        )
-        annotation.set_gid(f'pg:msd-category-{idx}-diffusion')
+    #     MSD curves increase with lag, so the lower-right region is empty and
+    #     keeps the annotations clear of the (upper-left) legend.
+    #     """
+    #     y = 0.03 + idx * 0.05
+    #     annotation = ax.text(
+    #         0.97, 
+    #         y, 
+    #         text, 
+    #         transform=ax.transAxes, 
+    #         color=color,
+    #         fontsize=8, 
+    #         fontweight='bold',
+    #         verticalalignment='top', 
+    #         horizontalalignment='left',
+    #         zorder=8
+    #     )
 
 
 

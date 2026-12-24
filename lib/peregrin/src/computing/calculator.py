@@ -107,11 +107,8 @@ class Calculator:
     def nframes(self) -> int:
         return self._nframes
 
-    def get_units(self, *columns: str) -> dict[str, str] | str:
-        labels = get_units(self.metadata, *columns)
-        if columns:
-            return {col: labels.get(col, "<unknown>") for col in columns}
-        return labels
+    def get_units(self, *columns: str) -> tuple[str, ...] | dict[str, str]:
+        return get_units(self.metadata, *columns)
     
     @staticmethod
     def convert_units(value: float, from_unit: str, to_unit: str) -> float:

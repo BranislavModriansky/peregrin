@@ -10,7 +10,7 @@ from ....computing import calculator as calc
 
 def diffusion_coefficient(slope: float) -> float:
     """ Diffusion coefficient D̃ = 10^slope / (2 · spatial_dimensions) from the log-log slope. """
-    spatial_dimensions = 2  # 2D diffusion.
+    spatial_dimensions = 2  # 2D diffusion. TODO: insert the reference on which this is based
     return (10.0 ** slope) / (2.0 * spatial_dimensions)
 
 

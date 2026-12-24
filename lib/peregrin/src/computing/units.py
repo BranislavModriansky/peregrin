@@ -112,10 +112,7 @@ UNIT_TO_MICRONS = MappingProxyType({
 })
 
 
-def get_units(
-    metadata: dict,
-    *columns: str,
-) -> dict[str, str]:
+def get_units(metadata: dict, *columns: str) -> tuple[str, ...] | dict[str, str]:
     """Return units for known calculation columns."""
     timeunits = metadata.get('timeunits')
     spatialunits = metadata.get('spatialunits')
@@ -165,7 +162,10 @@ def get_units(
         "directional_change_mean": "rad",
     }
     if columns:
-        return {col: units[col] for col in columns if col in units}
+        units = tuple(units[col] for col in columns if col in units)
+        if len(units) == 1:
+            return units[0]
+        return units
     return units
 
 
