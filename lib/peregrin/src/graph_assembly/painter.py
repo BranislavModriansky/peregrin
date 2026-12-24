@@ -730,7 +730,7 @@ class Cbar:
     # TODO: review add_to_ax method, enable parsing overrides for placement and other kwargs:
     def add_to_ax(
         self, 
-        *ax, 
+        *ax: plt.Axes, 
         placement: Literal['h-bottom', 'h-leftbottom','h-lefttop', 'h-top', 'h-righttop', 'h-rightbottom',
                            'v-right', 'v-rightbottom', 'v-righttop', 'v-left', 'v-leftbottom', 'v-lefttop'] | dict = 'v-right', 
         **kw

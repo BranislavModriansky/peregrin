@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from matplotlib.colors import Normalize
+from matplotlib.colors import Normalize, Colormap
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
@@ -15,6 +15,30 @@ from ....messages import log as _log  # log is recognized as a parameter for the
 from ....utils import ensure_polars, is_empty, map_aliases, round_to_sigfigs
 from ....computing import calculator as calc, select_categories
 
+
+# TODO: implement into the timelags computation script:
+        #
+        #   # Log bins cannot hold zero or negative values
+        #   positive = data["MSD"] > 0
+        #   if not positive.all():
+        #       print(f"Dropping {(~positive).sum()} rows with missing or non-positive MSD")
+        #   df = data[positive]
+
+
+        # log_scale=True: log x and y. log_scale=False: linear x and y.
+        # Log axes cannot show zero or negative values (Polars treats NaN > 0 as True)
+        
+        
+        # valid = pl.col("MSD").is_finite() & pl.col("time_lag").is_finite()
+        # if log:
+        #     valid &= (pl.col("MSD") > 0) & (pl.col("time_lag") > 0)
+
+        # n_before = data.height
+        # data = data.filter(valid)
+        # if dropped := n_before - data.height:
+        #     print(f"Dropping {dropped} rows that cannot be plotted")
+
+        # One row per time lag, sorted (group_by does not keep order)
 
 
 class _BaseMSD:
@@ -68,12 +92,8 @@ class _BaseMSD:
             fontweight='bold',
             verticalalignment='top', 
             horizontalalignment='left',
-            zorder=8
+            zorder=10
         )
-
-
-
-
 
 
 class ColormeshMSD(_BaseMSD):
@@ -83,14 +103,13 @@ class ColormeshMSD(_BaseMSD):
         data: pl.DataFrame,
         category: Optional[dict[str, str | list[str]]] = None,
         *,
-        aggregate: Optional[Literal["mean", "median", "min", "max"] | list[Literal["mean", "median", "min", "max"]]] = None,
+        line: Optional[Literal["mean", "median", "min-max"] | list[Literal["mean", "median", "min-max"]]] = ["mean", "median", "min-max"],
         bins: int = 25,
         log: bool = True,
-        D_coeff: bool = True,
         **kw,
     ) -> Optional[GraphFormatter]:
-        """Plot tracks' MSDs distribution across time lags, optionally overlayed with a scatter/line 
-        and/or a linear fit for the selected aggregation statistic(s) + a bar chart showing the number of contributing tracks.
+        """
+        Plot MSD distribution across time lags (optionally with aggregation statistics) together with a supplementary chart showing the number of contributing tracks per time lag.
 
         Parameters
         ----------
@@ -98,7 +117,7 @@ class ColormeshMSD(_BaseMSD):
             Spots DataFrame (output of `calc.spots`).
         category : dict[str, list], optional
             Selection of a category which's tracks' MSDs are to be plotted.
-        aggregate : any of {'mean', 'median', 'min', 'max'}, optional
+        line : any of {'mean', 'median', 'min-max'}, optional
             Aggregation statistic to compute for the MSDs in the selected category curve.
         log : bool, default True
             Use log-log axes. Required for the (`linear_fit`) model.
@@ -119,13 +138,14 @@ class ColormeshMSD(_BaseMSD):
         self.kw = map_aliases(kw, self.ALIASES)
 
         if is_empty(data):
-            _log("Input DataFrame is empty.", class_='EmptyDataError')
+            _log("Input DataFrame is empty.", 
+                 class_='EmptyDataError')
             return None
 
         if category:
             data = select_categories(data, category)
 
-        # One row per track and lag: each MSD averages that track's valid starts.
+        # One row per time_lag, track_uid
         data = calc.equate(
             data,
             'timelags',
@@ -133,90 +153,103 @@ class ColormeshMSD(_BaseMSD):
             grouping_lvl='track_uid',
         )
 
-        # TODO: implement into the timelags computation script:
-        #
-        #   # Log bins cannot hold zero or negative values
-        #   positive = data["MSD"] > 0
-        #   if not positive.all():
-        #       print(f"Dropping {(~positive).sum()} rows with missing or non-positive MSD")
-        #   df = data[positive]
+        self.figure, (ax_h, ax_n) = plt.subplots(
+            2, 1,
+            sharex = True,
+            layout="constrained",
+            figsize = self.kw.get("figsize", (7, 6)),
+            height_ratios = self.kw.get("height_ratios", [4, 1])
+        )
 
-
-        # log_scale=True: log x and y. log_scale=False: linear x and y.
-        # Log axes cannot show zero or negative values (Polars treats NaN > 0 as True)
+        if not isinstance(line, list):
+            line = [line]
         
-        
-        # valid = pl.col("MSD").is_finite() & pl.col("time_lag").is_finite()
-        # if log:
-        #     valid &= (pl.col("MSD") > 0) & (pl.col("time_lag") > 0)
-
-        # n_before = data.height
-        # data = data.filter(valid)
-        # if dropped := n_before - data.height:
-        #     print(f"Dropping {dropped} rows that cannot be plotted")
-
-        # One row per time lag, sorted (group_by does not keep order)
-
-        if is_empty(data):
-            _log("No finite positive track MSDs are available to plot.", class_='EmptyDataError')
-            return None
+        normalized_line = []
+        for agg_stat in line:
+            if agg_stat in {"min", "max"}:
+                _log("Singular 'min' or 'max' lines are not supported.",
+                     "Parse 'min-max' instead of 'min' or 'max' in <line> to disable this warning.",
+                     class_='ValueWarning')
+                agg_stat = "min-max"
+            elif agg_stat not in {"mean", "median", "min-max", None}:
+                _log(f"Invalid <aggregate> parameter: {line}."
+                     "Accepted values are any of: 'mean', 'median', 'min-max'.",
+                     class_='ValueError')
+            if agg_stat is not None and agg_stat not in normalized_line:
+                normalized_line.append(agg_stat)
+        line = normalized_line
 
         agg = [pl.len().alias("n")]
 
-        if not isinstance(aggregate, list):
-            aggregate = [aggregate]
-        if any(agg_stat not in {"mean", "median", "min", "max", None} for agg_stat in aggregate):
-            _log(f"Invalid <aggregate> parameter: {aggregate}. Accepted values are any of: 'mean', 'median', 'min', 'max'.", class_='ValueError')
-
-        for i, stat in enumerate(aggregate):
-            if stat is None:
-                aggregate.pop(i)
-                continue
-            agg.append(getattr(pl.col("MSD"), stat)().alias(stat))
-        if "mean" not in aggregate and D_coeff:
+        for stat in line:
+            if stat == "min-max":
+                agg.append(pl.col("MSD").min().alias("min"))
+                agg.append(pl.col("MSD").max().alias("max"))
+            else:
+                agg.append(getattr(pl.col("MSD"), stat)().alias(stat))
+            
+        if "mean" not in line and self.kw.get("D_coeff", True):
             agg.append(getattr(pl.col("MSD"), "mean")().alias("mean"))
         
-        stats = (
-            data.group_by("time_lag")
-            .agg(agg)
-            .sort("time_lag")
-        )
+        stats = data.group_by("time_lag").agg(agg).sort("time_lag")
+
         lags = stats["time_lag"].to_numpy()
         totals = stats["n"].to_numpy()
 
+        lag_edges = self._main_chart(
+            ax_h,
+            stats,
+            lags,
+            totals,
+            data,
+            line,
+            bins,
+            log
+        )
+        self._sup_chart(ax_n, lag_edges, totals)
+
+        self.figure.set_facecolor(self.kw.get("backdrop", "white"))
+        return GraphFormatter(self)
+
+
+    def _main_chart(
+        self, 
+        ax: plt.Axes,
+        stats: pl.DataFrame,
+        lags: np.ndarray,
+        totals: np.ndarray,
+        data: pl.DataFrame,
+        line: list[str],
+        bins: int, 
+        log: bool
+    ) -> np.ndarray:
         x = np.log(lags) if log else lags
-        if len(x) == 1:
-            lag_edges = np.array([x[0] - 0.5, x[0] + 0.5])
-        else:
-            mid = (x[:-1] + x[1:]) / 2
-            lag_edges = np.concatenate(([2 * x[0] - mid[0]], mid, [2 * x[-1] - mid[-1]]))
+
+        midpts = (x[:-1] + x[1:]) / 2
+        lag_edges = np.concatenate((
+            [2 * x[0]  - midpts[0] ], 
+            midpts, 
+            [2 * x[-1] - midpts[-1]]
+        ))
         if log:
             lag_edges = np.exp(lag_edges)
 
-        msd_min = float(data["MSD"].min())
-        msd_max = float(data["MSD"].max())
-        if msd_min == msd_max:
-            if log:
-                padding = np.sqrt(10.0)
-                msd_min, msd_max = msd_min / padding, msd_max * padding
-            else:
-                padding = max(abs(msd_min) * 0.05, 0.5)
-                msd_min, msd_max = msd_min - padding, msd_max + padding
         spacing = np.geomspace if log else np.linspace
-        msd_edges = spacing(msd_min, msd_max, bins + 1)
+        msd_edges = spacing(
+            float(data["MSD"].min()), 
+            float(data["MSD"].max()), 
+            bins + 1
+        )
 
         counts, _, _ = np.histogram2d(
-            data["time_lag"].to_numpy(), data["MSD"].to_numpy(), bins=[lag_edges, msd_edges]
+            data["time_lag"].to_numpy(), 
+            data["MSD"].to_numpy(), 
+            bins=[lag_edges, msd_edges]
         )
-
         fraction = counts / totals[:, None]
 
-        fig, (ax, ax_n) = plt.subplots(
-            2, 1, figsize=(7, 6), sharex=True,
-            height_ratios=[4, 1], layout="constrained",
-        )
-
-        cmap = retrieve_cmap(kw.get("color", "cherry"))
+        cmap = retrieve_cmap(self.kw.get("color", "grey_r"))
+        main_color = cmap.reversed()(0)
 
         ax.pcolormesh(
             lag_edges,
@@ -226,79 +259,164 @@ class ColormeshMSD(_BaseMSD):
             shading="auto"
         )
 
-        cmesh_bg = "white"
-        if is_dark(cmap(0)):
-            cmesh_bg = "black"
-        ax.set_facecolor(kw.get("background", cmesh_bg))
-        dark_bg = is_dark(cmesh_bg)
+        background = self.kw.get(
+            "background",
+            "black" if is_dark(cmap(0)) else "white"
+        )
+        ax.set_facecolor(background)
+        dark_bg = is_dark(background)
 
-        lc = cmap.reversed()(0)
-
-        if "mean" in aggregate:
-            # ax.plot(lags, stats["mean"].to_numpy(), color="#19FFB6", label="Mean", lw=kw.get("lw", 2.5), zorder=6)
-            ax.plot(lags, stats["mean"].to_numpy(), color=lc, label="Mean", lw=kw.get("lw", 2.5), zorder=6)
-        if "median" in aggregate:
-            # ax.plot(lags, stats["median"].to_numpy(), color="#1DB7FF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
-            # ax.plot(lags, stats["median"].to_numpy(), color="#0E9FFF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
-            ax.plot(lags, stats["median"].to_numpy(), color="#2798EF", label="Median", lw=kw.get("lw", 2.5), zorder=5)
-
-        c_ = "lightgrey" if dark_bg else "#242424"
-        if "max" in aggregate:
-            # ax.plot(lags, stats["max"].to_numpy(), color="#28B700", label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
-            ax.plot(lags, stats["max"].to_numpy(), color=c_, label="min-max" if "min" in aggregate else "max", ls="--", zorder=4)
-        if "min" in aggregate:
-            ax.plot(lags, stats["min"].to_numpy(), color=c_, label="min" if "max" not in aggregate else "", ls="--", zorder=3)
+        self._draw_lines(ax, stats, line, lags = lags, main_color = main_color, dark_bg = dark_bg)
         
         if log:
             ax.set_xscale("log")  # shared with ax_n
             ax.set_yscale("log")
 
-        ax.set_ylabel(f"MSD [{calc.get_units("MSD")}]")
-        ax.set_title("MSD distribution per time lag", weight="bold")
-        if aggregate:
-            ax.legend(loc="lower right", labelcolor="white" if dark_bg else "black", facecolor="none", edgecolor="none")
+        ax.set_title(
+            self.kw.get("title", "MSD distribution per time lag"),
+            color  = self.kw.get("text_color", "white" if dark_bg else "black"),
+            weight = self.kw.get("title_weight", "bold")
+        )
+        ax.set_ylabel(
+            f"MSD [{calc.get_units("MSD")}]",
+            color  = self.kw.get("text_color", "white" if dark_bg else "black"),
+            weight = self.kw.get("label_weight", "normal")
+        )
+
+        if line:
+            legend_kw = self.kw.get('legend_kw', {})
+            ax.legend(
+                frameon = legend_kw.get('frameon', False),
+                facecolor = legend_kw.get('facecolor', "none"),
+                labelcolor = legend_kw.get('labelcolor', "white" if dark_bg else "black"),
+                loc = legend_kw.get('loc', 'lower right' if log else 'center left')
+            )
 
         self._set_ylim(ax, msd_edges, log)
 
         slope, intercept, _, _ = linear_model(lags, stats["mean"].to_numpy(), totals)
         D = diffusion_coefficient(slope)
-        self._D_coeff_annotation(ax, diffusion_coefficient_label(D), lc)
+        if self.kw.get('D_coeff', True) and log:
+            self._D_coeff_annotation(ax, diffusion_coefficient_label(D), main_color)
 
-        sig_figs = self.kw.get('roundresult', 4)
         self.result = {
-            'slope': round_to_sigfigs(slope, sig_figs),
-            'intercept': round_to_sigfigs(intercept, sig_figs),
-            'diffusion_coefficient': round_to_sigfigs(D, sig_figs)
+            'slope': slope,
+            'intercept': intercept,
+            'diffusion_coefficient': D
         }
 
-        hist_bckgrnd = "#F8F8F8"
-        ax_n.bar(
-            lag_edges[:-1], 
-            totals, 
-            width=np.diff(lag_edges), 
-            align="edge",
-            color="#808080",
-            edgecolor=hist_bckgrnd, 
-            linewidth=0.3
-        )
-        ax_n.set_ylim(0, max(totals) * 1.05)
-        ax_n.set_facecolor(kw.get("facecolor", hist_bckgrnd))
-        ax_n.tick_params(axis="y", length=0)
-        ax_n.set_xlabel(f"Time lag [{calc.get_units('time_lag')}]")
-        ax_n.set_ylabel("Tracks\ncontributing")
-
         cbar = Cbar(cmap, vmin=fraction.min(), vmax=fraction.max())
-        cbar_options = {**kw, 'label': 'Fraction of tracks'}
+        cbar_options = {**self.kw, 'label': 'Fraction of tracks'}
         cbar.add_to_ax(
             ax,
-            placement=kw.get('cbar_placement', 'v-righttop'),
+            placement=self.kw.get('cbar_placement', 'v-righttop'),
             **cbar_options,
         )
+        return lag_edges
 
-        self.figure = fig
-        self.result = {"track_msds": data, "lag_statistics": stats}
-        return GraphFormatter(self)
 
+    def _draw_lines(self, ax: plt.Axes, stats: pl.DataFrame, line: list[str] | str, **local_kw):
+
+        line = line.copy()
+        line_kw = {}
+
+        for i, l in enumerate(line):
+            line_kw = {**self.kw.get(f"{l}_kw", line_kw)}
+            if l == "min-max":
+                line.insert(i + 1, "min")
+                line.insert(i + 2, "max")
+                continue
+
+            match l:
+                case "mean":
+                    #19FFB6
+                    color = line_kw.get("color", local_kw["main_color"])
+                    lw = line_kw.get("lw", 2.5)
+                    ls = line_kw.get("ls", "-")
+                    z = 8
+                case "median":
+                    #1DB7FF #0E9FFF
+                    color = line_kw.get("color", "#2798EF")
+                    lw = line_kw.get("lw", 2.5)
+                    ls = line_kw.get("ls", "-")
+                    z = 7
+                case "min" | "max":
+                    #28B700
+                    color = line_kw.get("color", "lightgrey" if local_kw.get("dark_bg", False) else "#242424")
+                    lw = line_kw.get("lw", 1.0)
+                    ls = line_kw.get("ls", "--")
+                    z = 6
+            
+            drawstyle = local_kw.get(
+                'drawstyle', 
+                self.kw.get(
+                    'drawstyle', 
+                    'steps-pre'
+                )
+            )
+            lbl = l if l not in {"min", "max"} else "min-max" if l == "min" else ""
+
+            lags = local_kw.get("lags", stats["time_lag"].to_numpy())
+
+            ax.plot(
+                lags, 
+                stats[l].to_numpy(), 
+                drawstyle = drawstyle,
+                color = color,
+                label = lbl,
+                lw = lw,
+                ls = ls,
+                zorder = z
+            )
+
+
+    def _sup_chart(
+        self,
+        ax: plt.Axes,
+        edges: np.ndarray,
+        height: np.ndarray,
+    ):
+        sup_chart_kw = self.kw.get('sup_chart_kw', {})
+        hist_bckgrnd = sup_chart_kw.get("background", "#F8F8F8") 
+        if self.kw.get("sup_chart", "bar") == "bar":
+            ax.bar(
+                edges[:-1], 
+                height, 
+                width=np.diff(edges), 
+                align="edge",
+                color=sup_chart_kw.get("color", "#808080"),
+                edgecolor=sup_chart_kw.get("edgecolor", hist_bckgrnd), 
+                linewidth=sup_chart_kw.get("linewidth", 0.3)
+            )
+        elif self.kw.get("sup_chart", "line") == "line":
+            height = np.append(height, height[-1])
+            ax.plot(
+                edges,
+                height,
+                color=sup_chart_kw.get("color", "#676767"),
+                linewidth=sup_chart_kw.get("linewidth", 2),
+                drawstyle=sup_chart_kw.get('drawstyle', 'steps-post'),
+                zorder = 4
+            )
+            ax.fill_between(
+                edges,
+                0,
+                height,
+                step='post',
+                facecolor=sup_chart_kw.get("facecolor", 'none'),
+                edgecolor=sup_chart_kw.get("color", '#676767'),
+                hatch=sup_chart_kw.get("hatch", "/" * 6),
+                zorder = 0
+            )
+        else:
+            _log(f"Unsupported <sup_chart> option: {self.kw.get('sup_chart')}"
+                    "<sup_chart> must be one of: 'bar', 'line'")
+
+        ax.set_ylim(0, max(height) * 1.05)
+        ax.set_facecolor(self.kw.get("facecolor", hist_bckgrnd))
+        ax.tick_params(axis="y", length=0)
+        ax.set_xlabel(f"Time lag [{calc.get_units('time_lag')}]")
+        ax.set_ylabel("Tracks\ncontributing")
 
 class LineMSD(_BaseMSD):
 
@@ -359,8 +477,6 @@ class LineMSD(_BaseMSD):
             bootstrap_ci = (band == 'ci'),
             grouping_lvl = self.kw.get('grouping_lvl', 'highest')
         )
-
-        # return data
 
         ax = self.kw.get('ax', None)
         if ax is None:
@@ -447,9 +563,6 @@ class LineMSD(_BaseMSD):
 
                 self._add_line_fit(ax, x_data, y_data, weights, line_color, idx, group_label)
 
-        # self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
-        # upper = np.max(y_data) ** 1.05 if log else np.max(y_data) * 1.05
-        # ax.set_ylim(1, upper)
         self._set_ylim(ax, data['MSD'].to_numpy().astype(float), log)
         
         self._style_axes(ax)
@@ -517,7 +630,7 @@ class LineMSD(_BaseMSD):
 
     def _style_axes(self, ax: plt.Axes) -> None:
         ax.set_title(
-            self.kw.get('title', 'MSD average per time lag'),
+            self.kw.get('title', 'MSD mean per time lag'),
             color=self.kw.get('text_color', 'black'),
             fontsize=self.kw.get('title_fontsize', 14),
             fontweight=self.kw.get('title_fontweight', 'bold'),
@@ -536,7 +649,17 @@ class LineMSD(_BaseMSD):
 
         handles, _ = ax.get_legend_handles_labels()
         if handles:
-            legend = ax.legend(frameon=False, loc='lower right')
+            legend_kw = self.kw.get(
+                'legend_kw', 
+                {
+                    'frameon': False,
+                    'loc': 'lower right' if self.kw.get('log', False) else 'center left'
+                }
+            )
+            legend = ax.legend(
+                frameon=legend_kw.get('frameon', False),
+                loc=legend_kw.get('loc', 'lower right')
+            )
             for idx, legend_line in enumerate(legend.get_lines()):
                 legend_line.set_gid(f'pg:msd-category-{idx}-series-legend')
 
@@ -659,28 +782,6 @@ class LineMSD(_BaseMSD):
         if self.kw.get('diffusion_coefficient', True):
             annotation = self._D_coeff_annotation(ax, diffusion_coefficient_label(D), line_color, idx)
             annotation.set_gid(f'pg:msd-category-{idx}-diffusion')
-
-
-    # def _annotate_fit(self, ax: plt.Axes, idx: int, color: Any, text: str) -> None:
-    #     """Place a per-group fit annotation, stacked in the bottom-right corner.
-
-    #     MSD curves increase with lag, so the lower-right region is empty and
-    #     keeps the annotations clear of the (upper-left) legend.
-    #     """
-    #     y = 0.03 + idx * 0.05
-    #     annotation = ax.text(
-    #         0.97, 
-    #         y, 
-    #         text, 
-    #         transform=ax.transAxes, 
-    #         color=color,
-    #         fontsize=8, 
-    #         fontweight='bold',
-    #         verticalalignment='top', 
-    #         horizontalalignment='left',
-    #         zorder=8
-    #     )
-
 
 
 

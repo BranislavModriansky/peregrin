@@ -158,8 +158,8 @@ class Logger:
         timestamp : bool, default True
             Whether to show the timestamp.
         overwrite : bool, default True
-            Whether identical consecutive messages are collapsed into a single
-            rewritten entry with an `xN` counter (only on interactive terminals).
+            Whether identical consecutive messages are collapsed. Interactive
+            terminals rewrite the previous entry and show an `xN` counter.
 
         Attributes
         ----------
@@ -237,12 +237,15 @@ class Logger:
 
             # Collapse identical consecutive messages. The key ignores the timestamp,
             # so repeats collapse no matter when they happen.
-            message_key = (styles, msg_prfx + msg_text, msg_src)
-            repeated = bool(
-                kw.get('overwrite', True)
-                and sys.stdout.isatty()
-                and cls._last_mkey == message_key
-            )
+            # message_key = (styles, msg_prfx + msg_text, msg_src)
+            message_key = fmt_message
+            same_message = bool(kw.get('overwrite', True) and cls._last_mkey == message_key)
+            interactive = sys.stdout.isatty()
+            repeated = same_message and interactive
+
+            if same_message and not interactive:
+                cls._last_lines = 0
+                return
 
             if repeated:
                 cls._multiplicate_count += 1
