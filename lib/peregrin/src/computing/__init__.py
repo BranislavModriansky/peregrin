@@ -1,8 +1,9 @@
 from .calculator import Calculator, calculator
 from .frames import compute_spots, compute_tracks, compute_timepoints, compute_timelags
 from .category_selector import select_categories
-from .schemas import category_columns, data_columns
-from .units import get_units, convert_units, get_unit_conversion_factor, TIMEUNITS_ALIASES, SPATIALUNITS_ALIASES
+from .frames.schemas import category_columns, data_columns
+from .metrics.unit_converter import convert_units, get_unit_conversion_factor, TIMEUNITS_ALIASES, SPATIALUNITS_ALIASES
+from .metrics.mappings import MetricMap
 
 __all__ = [
     "Calculator",
@@ -14,7 +15,7 @@ __all__ = [
     "select_categories",
     "category_columns",
     "data_columns",
-    "get_units",
+    "MetricMap",
     "convert_units",
     "get_unit_conversion_factor",
     "TIMEUNITS_ALIASES",

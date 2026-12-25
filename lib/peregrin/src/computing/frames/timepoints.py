@@ -8,7 +8,7 @@ from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
 from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
-from ..schemas import cast_categoricals, data_columns
+from .schemas import cast_categoricals, data_columns
 from ..settings import StatSettings
 from ..stats import BootstrapConfig
 

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ...messages import log
 from ...utils import get_alias, map_aliases
 from ...computing import calculator as calc
-from ...computing.units import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
+from ...computing.metrics.unit_converter import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
 import io
 
 

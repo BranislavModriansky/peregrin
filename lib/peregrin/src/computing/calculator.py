@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Callable, Literal, Optional
 
+import numpy as np
 import polars as pl
 
 from ..messages import log
@@ -17,7 +18,7 @@ from .metrics import (
     build_timelags_registry,
     build_tracks_registry
 )
-from .schemas import (
+from .frames.schemas import (
     CATEGORY_COLUMNS,
     category_columns,
     data_columns
@@ -31,7 +32,8 @@ from .stats import (
     ci,
     BootstrapConfig
 )
-from .units import convert_units, get_unit_conversion_factor, get_units
+from .metrics.unit_converter import convert_units, get_unit_conversion_factor
+from .metrics.mappings import MetricMap
 
 
 class Calculator:
@@ -106,9 +108,6 @@ class Calculator:
     @property
     def nframes(self) -> int:
         return self._nframes
-
-    def get_units(self, *columns: str) -> tuple[str, ...] | dict[str, str]:
-        return get_units(self.metadata, *columns)
     
     @staticmethod
     def convert_units(value: float, from_unit: str, to_unit: str) -> float:
@@ -117,6 +116,21 @@ class Calculator:
     def get_unit_conversion_factor(self, from_unit: str, to_unit: str) -> float:
         return get_unit_conversion_factor(from_unit, to_unit)
 
+    def get_units(self, column: str) -> str:
+        return MetricMap(metadata=self.metadata).get_units(column)
+
+    def get_range(
+        self, 
+        series: Optional[pl.Series] = None, 
+        /, 
+        metric: Optional[str] = None, 
+        a: Optional[np.ndarray] = None,
+        *,
+        shift_max: Optional[callable] = None,
+        shift_min: Optional[callable] = None
+    ) -> tuple[float, float]:
+        return MetricMap.get_range(series, metric, a, shift_max=shift_max, shift_min=shift_min)
+    
 
     @property
     def default_categories(self) -> tuple[str, ...]:

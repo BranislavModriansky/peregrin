@@ -6,7 +6,7 @@ import polars as pl
 from ...messages import log
 from ...utils import ensure_polars, is_empty
 from ..frame_utils import assign_track_uid, resolve_timeinterval
-from ..schemas import cast_categoricals, data_columns
+from .schemas import cast_categoricals, data_columns
 
 _EMPTY_DATA_MESSAGE = "Input DataFrame is empty. No computations performed."
 

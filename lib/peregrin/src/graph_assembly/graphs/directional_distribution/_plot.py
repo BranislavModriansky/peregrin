@@ -2,10 +2,7 @@ import numpy as np
 import polars as pl
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
-from typing import Any, Literal, Optional
-from scipy.special import i0
-from scipy.stats import vonmises
-from scipy.special import i0
+from typing import Any, Optional
 
 from ._stats import (
     vonmises_pdf_density, 

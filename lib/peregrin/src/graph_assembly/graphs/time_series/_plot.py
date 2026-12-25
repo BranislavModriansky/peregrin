@@ -1,21 +1,372 @@
 from __future__ import annotations
 
-from matplotlib import lines
-import matplotlib.colors as mcolors
+from matplotlib.colors import Colormap
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 from typing import Optional, Literal, Any
 
 from ...formatter import GraphFormatter
-from ...painter import paint
+from ...painter import paint, retrieve_cmap, is_dark, Cbar
 
 from ....messages import log
 from ....utils import ensure_polars, is_empty, map_aliases
 from ....computing import calculator as calc, select_categories
 
 
-class TimeSeries:
+class _BaseTS:
+
+    def __init__(self):
+        self.kw = {}
+
+
+
+
+
+class ColormeshTS(_BaseTS):
+
+
+    ALIASES = {
+        'grouping_lvl': ['grouping', 'groupby', 'group_by'],
+        'figsize': ['figsize', 'figure_size'],
+        'color_by': ['colour_by', 'colorby', 'colourby'],
+        'color': ['colour'],
+    }
+
+
+    @property
+    def figsize(self):
+        return self.kw.get('figsize', (6, 5))
+
+    @property
+    def dpi(self):
+        return self.kw.get('dpi', 100)
+
+
+    def __call__(
+        self, 
+        data: pl.DataFrame,
+        metric: str = 'instantaneous_speed',
+        stat: Literal['mean', 'median', 'min', 'max', 'sd', 'var'] = 'mean',
+        category: Optional[dict[str, list[str] | str]] = None,
+        *,
+        line: Optional[Literal['mean', 'median', 'min-max'] | list[Literal['mean', 'median', 'min-max']]] = ['mean', 'median', 'min-max'],
+        bins: int = 25,
+        **kw
+    ):
+        data = ensure_polars(data).clone()
+
+        self.kw = map_aliases(kw, self.ALIASES)
+        self._log = self.kw.get("log", False)
+
+        if category:
+            data = select_categories(data, category)
+
+        x_col = self.kw.get('x', 'time_point')
+        y_col = f"{metric}_{stat}"
+        data = calc.equate(
+            data,
+            'timepoints',
+            subset = ['tracks_contributing', metric],
+            grouping_lvl = 'none'
+        )
+
+        self.figure, (ax_h, ax_n) = plt.subplots(
+            2, 1,
+            sharex = True,
+            dpi = self.dpi,
+            figsize = self.figsize,
+            layout="constrained",
+            height_ratios = self.kw.get("height_ratios", [4, 1])
+        )
+
+        if not isinstance(line, list):
+            line = [line]
+
+        stats = self._get_stats(data, line, x_col, y_col)
+
+        x = stats[x_col].to_numpy()
+        sample_counts = stats["n"].to_numpy()
+        track_counts = stats["tracks_contributing"].to_numpy()
+
+        x_edges, y_edges, fraction = self._get_hist_data(data, x, sample_counts, bins, x_col, y_col)
+
+
+        self._main_chart(ax_h, line, stats, x_edges, y_edges, fraction, y_col, x_col, metric)
+        self._sup_chart(ax_n, x_edges, track_counts, x_col)
+
+        self.figure.set_facecolor(self.kw.get("backdrop", "white"))
+        return GraphFormatter(self)
+        
+        
+
+
+    def _main_chart(
+        self, 
+        ax: plt.Axes,
+        line: list[str],
+        stats: pl.DataFrame,
+        x_edges: np.ndarray,
+        y_edges: np.ndarray,
+        fraction: np.ndarray,
+        y_col: str,
+        x_col: str,
+        metric: str
+    ) -> np.ndarray:
+        
+        cmap = retrieve_cmap(self.kw.get("color", "grey_r"))
+        main_color = cmap.reversed()(0)
+        
+        ax.pcolormesh(
+            x_edges,
+            y_edges,
+            np.ma.masked_equal(fraction, 0).T,
+            cmap=cmap,
+            shading="auto"
+        )
+
+        colormesh_kw = self.kw.get("colormesh_kw", {})
+        background = colormesh_kw.get("background", "black" if is_dark(cmap(0)) else "white")
+
+        ax.set_facecolor(background)
+        dark_bg = is_dark(background)
+
+        if line[0]:
+            self._draw_lines(ax, stats, line, main_color = main_color, dark_bg = dark_bg, x_col = x_col)
+        
+        if self._log:
+            ax.set_xscale("log")  # shared with ax_n
+            ax.set_yscale("log")
+
+        ax.set_title(
+            self.kw.get("title", f"{y_col} distribution per {x_col}"),
+            color  = self.kw.get("text_color", "white" if dark_bg else "black"),
+            weight = self.kw.get("title_weight", "bold")
+        )
+        units = calc.get_units(metric)
+        ax.set_ylabel(
+            f"{y_col} " + f"[{units}]" if units != "" else "",
+            color  = self.kw.get("text_color", "white" if dark_bg else "black"),
+            weight = self.kw.get("label_weight", "normal")
+        )
+        # ax.set_ylim(y_edges[0], y_edges[-1])
+        ax.set_ylim(calc.get_range(metric = metric, a = y_edges, shift_max = lambda x: x * 1.05))
+
+        self._add_cbar(ax, cmap, fraction.min(), fraction.max())
+
+        
+    def _add_cbar(
+        self, 
+        ax: plt.Axes, 
+        cmap: Colormap, 
+        min: float, 
+        max: float
+    ) -> None:
+        cbar = Cbar(cmap, vmin=min, vmax=max)
+        cbar.add_to_ax(
+            ax,
+            placement=self.kw.get('cbar_placement', 'v-righttop'),
+            **{**self.kw.get('cbar_kw', {}), 'label': 'Fraction of tracks'},
+        )
+
+
+    def _sup_chart(
+        self,
+        ax: plt.Axes,
+        x_edges: np.ndarray,
+        counts: np.ndarray,
+        x_col: str
+    ) -> None:
+        sup_chart_kw = self.kw.get('sup_chart_kw', {})
+
+        hist_bckgrnd = sup_chart_kw.get("background", "#F8F8F8")
+        ax.set_facecolor(hist_bckgrnd)
+
+        if self.kw.get("sup_chart", "bar") == "bar":
+            ax.bar(
+                x_edges[:-1], 
+                counts, 
+                width=np.diff(x_edges), 
+                align="edge",
+                color=sup_chart_kw.get("color", "#808080"),
+                edgecolor=sup_chart_kw.get("edgecolor", hist_bckgrnd), 
+                linewidth=sup_chart_kw.get("lw", 0.3)
+            )
+        elif self.kw.get("sup_chart", "line") == "line":
+            counts = np.append(counts, counts[-1])
+            ax.plot(
+                x_edges,
+                counts,
+                color=sup_chart_kw.get("color", "#676767"),
+                linewidth=sup_chart_kw.get("lw", 2),
+                drawstyle='steps-post',
+                zorder = 4
+            )
+            ax.fill_between(
+                x_edges,
+                0,
+                counts,
+                step='post',
+                facecolor=sup_chart_kw.get("facecolor", 'none'),
+                edgecolor=sup_chart_kw.get("color", '#676767'),
+                hatch=sup_chart_kw.get("hatch", "/" * 6),
+                zorder = 0
+            )
+        else:
+            log(f"Unsupported <sup_chart> option: {self.kw.get('sup_chart')}"
+                    "<sup_chart> must be one of: 'bar', 'line'")
+
+        ax.set_ylim(0, max(counts) * 1.05)
+        ax.tick_params(axis="y", length=0)
+        units = calc.get_units(x_col)
+        ax.set_xlabel(f"{x_col} " + f"[{units}]" if units != "" else "")
+        ax.set_ylabel("Tracks\ncontributing")
+
+
+    def _draw_lines(
+        self, 
+        ax: plt.Axes, 
+        stats: pl.DataFrame, 
+        line: list[str] | str,
+        x_col: str,
+        **local_kw
+    ) -> None:
+
+        line = line.copy()
+        line_kw = {}
+
+        for i, l in enumerate(line):
+            line_kw = {**self.kw.get(f"{l}_kw", line_kw)}
+            if l == "min-max":
+                line.insert(i + 1, "min")
+                line.insert(i + 2, "max")
+                continue
+
+            match l:
+                case "mean":
+                    #19FFB6
+                    color = line_kw.get("color", local_kw["main_color"])
+                    lw = line_kw.get("lw", 2.5)
+                    ls = line_kw.get("ls", "-")
+                    z = 8
+                case "median":
+                    #1DB7FF #0E9FFF
+                    color = line_kw.get("color", "#2798EF")
+                    lw = line_kw.get("lw", 2.5)
+                    ls = line_kw.get("ls", "-")
+                    z = 7
+                case "min" | "max":
+                    #28B700
+                    color = line_kw.get("color", "lightgrey" if local_kw.get("dark_bg", False) else "#242424")
+                    lw = line_kw.get("lw", 1.0)
+                    ls = line_kw.get("ls", "--")
+                    z = 6
+            
+            drawstyle =self.kw.get('drawstyle', 'steps-post')
+            lbl = l if l not in {"min", "max"} else "min-max" if l == "min" else ""
+
+            ax.plot(
+                stats[x_col].to_numpy(), 
+                stats[l].to_numpy(), 
+                drawstyle = drawstyle,
+                color = color,
+                label = lbl,
+                lw = lw,
+                ls = ls,
+                zorder = z
+            )
+
+        legend_kw = self.kw.get('legend_kw', {})
+        ax.legend(
+            frameon = legend_kw.get('frameon', False),
+            facecolor = legend_kw.get('facecolor', "none"),
+            labelcolor = legend_kw.get('labelcolor', "white" if local_kw.get("dark_bg", False) else "black"),
+            loc = legend_kw.get('loc', 'best')
+        )
+
+
+
+
+    def _get_hist_data(
+        self,
+        data: pl.DataFrame,
+        x: np.ndarray,
+        counts: np.ndarray,
+        bins: int,
+        x_col: str,
+        y_col: str,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+
+        midpts = (x[:-1] + x[1:]) / 2
+        x_edges = np.concatenate((
+            [2 * x[0]  - midpts[0] ], 
+            midpts, 
+            [2 * x[-1] - midpts[-1]]
+        ))
+
+        y_edges = np.linspace(
+            float(data[y_col].min()), 
+            float(data[y_col].max()), 
+            bins + 1
+        )
+
+        H, _, _ = np.histogram2d(
+            data[x_col].to_numpy(), 
+            data[y_col].to_numpy(), 
+            bins=[x_edges, y_edges]
+        )
+        fraction = H / counts[:, None]
+
+        return x_edges, y_edges, fraction
+
+
+    def _get_stats(
+        self,
+        data: pl.DataFrame,
+        line: list[str],
+        x_col: str,
+        y_col: str,
+    ) -> pl.DataFrame:
+        normalized_line = []
+        for agg_stat in line:
+            if agg_stat in {"min", "max"}:
+                log("Singular 'min' or 'max' lines are not supported.",
+                     "Parse 'min-max' instead of 'min' or 'max' in <line> to disable this warning.",
+                     class_='ValueWarning')
+                agg_stat = "min-max"
+            elif agg_stat not in {"mean", "median", "min-max", None}:
+                log(f"Invalid <aggregate> parameter: {line}."
+                     "Accepted values are any of: 'mean', 'median', 'min-max'.",
+                     class_='ValueError')
+            if agg_stat is not None and agg_stat not in normalized_line:
+                normalized_line.append(agg_stat)
+        line = normalized_line
+
+        agg = [
+            pl.len().alias("n"),
+            pl.col("tracks_contributing").sum().alias("tracks_contributing"),
+            pl.col(y_col).mean().alias("mean"),
+        ]
+
+        for stat in line:
+            if stat == "mean":
+                continue
+            elif stat == "min-max":
+                agg.append(pl.col(y_col).min().alias("min"))
+                agg.append(pl.col(y_col).max().alias("max"))
+            else:
+                agg.append(getattr(pl.col(y_col), stat)().alias(stat))
+        
+        stats = data.group_by(x_col).agg(agg).sort(x_col)
+        return stats
+
+
+
+
+
+
+
+class LineTS(_BaseTS):
 
     ALIASES = {
         'grouping_lvl': ['grouping', 'groupby', 'group_by'],
@@ -336,4 +687,4 @@ class TimeSeries:
         return self._figure
 
 
-plot_timeseries = TimeSeries().plot
+plot_timeseries = LineTS().plot

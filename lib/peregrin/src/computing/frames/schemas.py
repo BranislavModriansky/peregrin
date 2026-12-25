@@ -5,7 +5,7 @@ from typing import Literal, Optional
 
 import polars as pl
 
-from ..messages import log
+from ...messages import log
 
 
 CATEGORY_COLUMNS = (

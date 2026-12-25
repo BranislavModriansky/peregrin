@@ -11,7 +11,7 @@ from ...utils import ensure_polars, is_empty
 from ..stats import wrap_pi
 from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
-from ..schemas import (
+from .schemas import (
     cast_categoricals,
     data_columns,
     drop_all_null_columns,
