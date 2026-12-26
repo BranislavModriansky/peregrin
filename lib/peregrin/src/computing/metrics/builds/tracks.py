@@ -7,19 +7,21 @@ import polars as pl
 from ..registry import MetricRegistry
 
 
-def build_subset(
-    subset: str | list[str] | tuple[str, ...] | set[str],
-    dependencies: Optional[dict[str, list[str]]] = None,
-    substitutes: Optional[dict[str, list[str] | Callable[[str], str]]] = None,
-) -> set[str]:
-    """Expand requested metrics with dependencies and substitute aliases."""
+metric_dependencies = {
+    "directionality": ["track_displacement", "track_length"],
+    "straightness": ["greatest_distance", "track_length"]
+}
+metric_substitutes = {"speed": lambda item: "speed" if item.startswith("speed") else item}
+
+
+def build_subset(subset: str | list[str]) -> set[str]:
     requested = {subset} if isinstance(subset, str) else set(subset)
 
-    for metric, required in (dependencies or {}).items():
+    for metric, required in metric_dependencies.items():
         if metric in requested:
             requested.update(required)
 
-    for parent, replacement in (substitutes or {}).items():
+    for parent, replacement in metric_substitutes.items():
         if callable(replacement):
             matches = {
                 item for item in requested
@@ -40,8 +42,8 @@ def build_tracks_registry() -> MetricRegistry:
     """Build per-track aggregation metrics."""
     registry = MetricRegistry()
 
-    def speed(context: dict) -> dict[str, Any]:
-        interval = context["timeinterval"]
+    def speed(ctx: dict) -> dict[str, Any]:
+        interval = ctx["timeinterval"]
         return {
             "speed_min": pl.col("distance").min() / interval,
             "speed_max": pl.col("distance").max() / interval,
@@ -93,8 +95,8 @@ def build_tracks_registry() -> MetricRegistry:
     )
     registry.add_column("x_location", lambda ctx: pl.col("x_coordinate").mean())
     registry.add_column("y_location", lambda ctx: pl.col("y_coordinate").mean())
-    registry.add_column("track_points", lambda ctx: pl.len())
     registry.add_column("track_start_frame", lambda ctx: pl.col("frame").min())
     registry.add_column("track_end_frame", lambda ctx: pl.col("frame").max())
+    registry.add_column("track_points", lambda ctx: pl.len())
     registry.add("speed", speed)
     return registry

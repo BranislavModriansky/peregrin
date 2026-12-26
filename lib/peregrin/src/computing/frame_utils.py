@@ -4,26 +4,27 @@ import polars as pl
 import numpy as np
 
 from ..messages import log
-from .frames.schemas import CATEGORY_COLUMNS
+from .frames.schemas import category_columns, CATEGORY_COLUMNS
 from typing import Optional
 
 
 def assign_track_uid(data: pl.DataFrame, uid: str = "track_uid") -> pl.DataFrame:
-    """Assign a dense unique identifier for each track/category combination."""
+    """ Assign a dense unique identifier for each track/category combination. """
     if uid in data.columns:
         return data
 
-    grouping = [column for column in CATEGORY_COLUMNS if column in data.columns]
+    grouping = category_columns(data)
+
     if "track_id" in data.columns:
         grouping.append("track_id")
     if not grouping:
-        log(
-            "No grouping columns (such as 'set', 'subset', 'group', etc.) found. "
+        log("No grouping columns (such as 'set', 'subset', 'group', etc.) found. "
             "'track_uid' may be assigned incorrectly.",
-            fmt="error",
-        )
+            fmt="error")
+        
     keys = (
-        data.select(grouping)
+        data
+        .select(grouping)
         .unique(maintain_order=True)
         .with_row_index(uid, 1)
         .with_columns(pl.col(uid).cast(pl.Int64))
@@ -83,7 +84,6 @@ def get_grouping_lvl(
         column for column in include
         if column in columns and column not in categories
     )
-
     return categories
 
 
@@ -92,7 +92,7 @@ def resolve_timeinterval(
     data: pl.DataFrame,
     timeinterval: Optional[float] = None,
 ) -> float:
-    """Resolve the time step from explicit metadata or observed time points."""
+    """ Resolve the time step using explicit metadata or observed time points. """
     if timeinterval is not None:
         return float(timeinterval)
 
@@ -101,4 +101,5 @@ def resolve_timeinterval(
         return 1.0
     if np.all(intervals == intervals[0]):
         return float(intervals[0])
+    
     return float(np.median(intervals))

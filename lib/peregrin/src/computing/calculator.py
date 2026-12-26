@@ -119,6 +119,9 @@ class Calculator:
     def get_units(self, column: str) -> str:
         return MetricMap(metadata=self.metadata).get_units(column)
 
+    def get_readable_name(self, column: str) -> str:
+        return MetricMap.get_readable_name(column)
+
     def get_range(
         self, 
         series: Optional[pl.Series] = None, 
@@ -130,6 +133,9 @@ class Calculator:
         shift_min: Optional[callable] = None
     ) -> tuple[float, float]:
         return MetricMap.get_range(series, metric, a, shift_max=shift_max, shift_min=shift_min)
+
+    def get_label(self, column: str) -> str:
+        return MetricMap(metadata=self.metadata).get_label(column)
     
 
     @property
@@ -240,7 +246,7 @@ class Calculator:
             - `direction`: Direction of movement between the previous and the current position.
         """
         self._catch_metadata(data)
-        return compute_spots(self.timeinterval, data=data, **kw)
+        return compute_spots(data, self.timeinterval, **kw)
 
     def tracks(
         self,
@@ -299,12 +305,12 @@ class Calculator:
                 Mean rate of change in direction along the track.
         """
         return compute_tracks(
+            data,
             self._tracks_registry,
             self.settings.with_overrides(**kw),
             self.bootstrap_config,
             self.timeinterval,
-            data=data,
-            subset=subset,
+            subset = subset,
             **kw,
         )
 
@@ -382,13 +388,13 @@ class Calculator:
             - `tracks_contributing`: Number of tracks contributing to the observation at the current time point.
         """
         return compute_timepoints(
+            data,
             self._timepoints_registry,
             self.settings.with_overrides(**kw),
             self.bootstrap_config,
             self.timeinterval,
-            data=data,
-            subset=subset,
-            grouping_lvl=grouping_lvl,
+            subset = subset,
+            grouping_lvl = grouping_lvl,
             **kw,
         )
 
@@ -459,13 +465,13 @@ class Calculator:
         single polars group aggregation per grouping level.
         """
         return compute_timelags(
+            data,
             self._timelags_registry,
             self.settings.with_overrides(**kw),
             self.bootstrap_config,
             self.timeinterval,
-            data=data,
-            subset=subset,
-            grouping_lvl=grouping_lvl,
+            subset = subset,
+            grouping_lvl = grouping_lvl,
             **kw,
         )
     

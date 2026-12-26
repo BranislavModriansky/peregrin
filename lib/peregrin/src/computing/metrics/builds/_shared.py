@@ -20,8 +20,8 @@ def metric_stats(
     """Build descriptive and inferential statistics for one source column."""
     output = out or src
 
-    def linear(context: dict) -> dict[str, object]:
-        settings: StatSettings = context["stat_settings"]
+    def _lin(ctx: dict) -> dict[str, object]:
+        settings: StatSettings = ctx["stat_settings"]
         expressions: dict[str, object] = {
             f"{output}_min": pl.col(src).min(),
             f"{output}_max": pl.col(src).max(),
@@ -33,21 +33,21 @@ def metric_stats(
             expressions[f"{output}_sem"] = pl_expr_sem(src)
         if settings.bootstrap_ci:
             expressions[f"{output}_ci"] = bootstrap_ci_post(
-                context, src=src, out=output
+                ctx, src=src, out=output
             )
         return expressions
 
-    def circular(context: dict) -> dict[str, object]:
+    def _circ(ctx: dict) -> dict[str, object]:
         return {
             f"{output}_mean": pl_expr_circ_mean(src),
             f"{output}_var": pl_expr_circ_var(src),
         }
 
-    return circular if circ else linear
+    return _circ if circ else _lin
 
 
 def bootstrap_ci_post(
-    context: dict,
+    ctx: dict,
     *,
     src: str,
     out: str,
@@ -56,7 +56,7 @@ def bootstrap_ci_post(
 ) -> Callable:
     """Create a post-aggregation step that computes one CI per group."""
     helper = f"__list_{out}_ci"
-    context.setdefault("extra_exprs", {})[helper] = pl.col(src)
+    ctx.setdefault("extra_exprs", {})[helper] = pl.col(src)
 
     def postprocess(output: pl.DataFrame, call_context: dict) -> pl.DataFrame:
         settings: StatSettings = call_context["stat_settings"]

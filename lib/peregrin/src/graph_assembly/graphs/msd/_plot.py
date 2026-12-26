@@ -101,7 +101,7 @@ class ColormeshMSD(_BaseMSD):
         category: Optional[dict[str, str | list[str]]] = None,
         *,
         line: Optional[Literal["mean", "median", "min-max"] | list[Literal["mean", "median", "min-max"]]] = ["mean", "median", "min-max"],
-        bins: int = 25,
+        bins: int = 25,  # TODO: make an algorithm to determine optimal bin count
         log: bool = True,
         **kw,
     ) -> Optional[GraphFormatter]:

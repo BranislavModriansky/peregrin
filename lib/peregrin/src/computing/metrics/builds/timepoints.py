@@ -7,7 +7,6 @@ from ._shared import metric_stats
 
 
 def build_timepoints_registry() -> MetricRegistry:
-    """Build metrics aggregated by category and time point."""
     registry = MetricRegistry()
     linear_metrics = (
         "cum_track_length",
@@ -35,6 +34,6 @@ def build_timepoints_registry() -> MetricRegistry:
     )
     registry.add_column(
         "tracks_contributing",
-        lambda context: pl.col("track_uid").n_unique().cast(pl.Int64),
+        lambda ctx: pl.col("track_uid").n_unique().cast(pl.Int64),
     )
     return registry

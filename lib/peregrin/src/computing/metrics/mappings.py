@@ -14,27 +14,33 @@ none = lambda val: val
 _min_max: tuple[callable, callable] = lambda a, min_shift=none, max_shift=none: (min_shift(np.min(a)), max_shift(np.max(a)))
 zero_max: tuple[callable, callable] = lambda a, min_shift=none, max_shift=none: (min_shift(0), max_shift(np.max(a)))
 zero_2pi: tuple[callable, callable] = lambda _, min_shift=none, max_shift=none: (min_shift(0), max_shift(2.0 * np.pi))
+zero_360: tuple[callable, callable] = lambda _, min_shift=none, max_shift=none: (min_shift(0), max_shift(360))
 zero_one: tuple[callable, callable] = lambda _, min_shift=none, max_shift=none: (min_shift(0), max_shift(1))
 
+
+# FIXME: fix the nomenclature of metrics, its inconsistent, e.g. Cum direction mean mean / Cum mean direction mean is nonsensical
 
 @dataclass
 class MetricMap:
 
     unknownunits: str = "?"
-    angularunits: str = "rad"
+    radunits: str = "rad"
+    degreeunits: str = "°"
     speedunits: str = "? ⋅ ?⁻¹"
-    angularrateunits: str = "rad ⋅ ?⁻¹"
+    degreerateunits: str = "° ⋅ ?⁻¹"
     
-    spatialunits: str = ""
-    timeunits: str = ""
+    spatialunits: str = "?"
+    timeunits: str = "?"
 
     def __init__(self, metadata: dict[str, str] = {}, /, **kw):
         self.spatialunits = metadata.get("spatialunits", kw.get("spatialunits", self.unknownunits))
         self.timeunits    = metadata.get("timeunits",    kw.get("timeunits", self.unknownunits))
-        self.speedunits   = f"{self.spatialunits} ⋅ {self.timeunits}⁻¹"
-        self.angularunits = kw.get("angularunits", "rad")
 
-    METRIC_MAP = {  # FIXME: Map full metric names, for example for cum_straightness exists cum_straightness_mean, or cum_straightness_sem which do not share properties
+    def __post_init__(self):
+        self.speedunits   = f"{self.spatialunits} ⋅ {self.timeunits}⁻¹"
+        self.degreerateunits = f"{self.degreeunits} ⋅ {self.timeunits}⁻¹"
+
+    METRIC_MAP = {
         "x_coordinate": {
             "name": "X coordinate",
             "range": zero_max,
@@ -68,72 +74,371 @@ class MetricMap:
         "cum_track_displacement": {
             "name": "Cumulative track displacement",
             "range": zero_max,
-            "units": spatialunits
+            "units": spatialunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative track displacement min",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "max": {
+                    "name": "Cumulative track displacement max",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "median": {
+                    "name": "Cumulative track displacement median",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "mean": {
+                    "name": "Cumulative track displacement mean",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "sd": {
+                    "name": "Cumulative track displacement sd",
+                    "range": zero_max,
+                    "units": spatialunits
+                }
+            }
         },
         "cum_greatest_distance": {
             "name": "Cumulative greatest distance",
             "range": zero_max,
-            "units": spatialunits
+            "units": spatialunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative greatest distance min",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "max": {
+                    "name": "Cumulative greatest distance max",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "median": {
+                    "name": "Cumulative greatest distance median",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "mean": {
+                    "name": "Cumulative greatest distance mean",
+                    "range": zero_max,
+                    "units": spatialunits
+                },
+                "sd": {
+                    "name": "Cumulative greatest distance sd",
+                    "range": zero_max,
+                    "units": spatialunits
+                }
+            }
         },
         "cum_straightness": {
             "name": "Cumulative straightness",
             "range": zero_one,
-            "units": ""
-        },
-        "cum_straightness_mean": {
-            "name": "Cumulative straightness",
-            "range": zero_one,
-            "units": ""
+            "units": "",
+            "agg": {
+                "min" : {
+                    "name": "Cumulative straightness min",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "max": {
+                    "name": "Cumulative straightness max",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "median": {
+                    "name": "Cumulative straightness median",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "mean": {
+                    "name": "Cumulative straightness mean",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "sd": {
+                    "name": "Cumulative straightness sd",
+                    "range": zero_one,
+                    "units": ""
+                }
+            }
         },
         "cum_directionality": {
             "name": "Cumulative directionality",
             "range": zero_one,
-            "units": ""
+            "units": "",
+            "agg": {
+                "min": {
+                    "name": "Cumulative directionality min",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "max": {
+                    "name": "Cumulative directionality max",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "mean": {
+                    "name": "Cumulative directionality mean",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "median": {
+                    "name": "Cumulative directionality median",
+                    "range": zero_one,
+                    "units": ""
+                },
+                "sd": {
+                    "name": "Cumulative directionality sd",
+                    "range": zero_max,
+                    "units": ""
+                }
+            }
+        },
+        "instantaneous_speed": {
+            "name": "Instantaneous speed",
+            "range": zero_max,
+            "units": speedunits,
+            "agg": {
+                "min": {
+                    "name": "Instantaneous speed min",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "max": {
+                    "name": "Instantaneous speed max",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "median": {
+                    "name": "Instantaneous speed median",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "mean": {
+                    "name": "Instantaneous speed mean",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "sd": {
+                    "name": "Instantaneous speed sd",
+                    "range": zero_max,
+                    "units": speedunits
+                }
+            }
         },
         "cum_speed_mean": {
             "name": "Cumulative speed mean",
             "range": zero_max,
-            "units": speedunits
+            "units": speedunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative speed mean min",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "max": {
+                    "name": "Cumulative speed mean max",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "median": {
+                    "name": "Cumulative speed mean median",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "mean": {
+                    "name": "Cumulative speed mean mean",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "sd": {
+                    "name": "Cumulative speed mean sd",
+                    "range": zero_max,
+                    "units": speedunits
+                }
+            }
         },
         "cum_mean_straight_line_speed": {
             "name": "Cumulative mean straight line speed",
             "range": zero_max,
-            "units": speedunits
+            "units": speedunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative speed mean min",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "max": {
+                    "name": "Cumulative speed mean max",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "median": {
+                    "name": "Cumulative speed mean median",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "mean": {
+                    "name": "Cumulative speed mean mean",
+                    "range": zero_max,
+                    "units": speedunits
+                },
+                "sd": {
+                    "name": "Cumulative speed mean sd",
+                    "range": zero_max,
+                    "units": speedunits
+                }
+            }
         },
         "cum_forward_progression_linearity": {
             "name": "Cumulative forward progression linearity",
             "range": zero_max,
-            "units": ""
+            "units": "",
+            "agg": {
+                "min": {
+                    "name": "Cumulative forward progression linearity min",
+                    "range": zero_max,
+                    "units": ""
+                },
+                "max": {
+                    "name": "Cumulative forward progression linearity max",
+                    "range": zero_max,
+                    "units": ""
+                },
+                "median": {
+                    "name": "Cumulative forward progression linearity median",
+                    "range": zero_max,
+                    "units": ""
+                },
+                "mean": {
+                    "name": "Cumulative forward progression linearity mean",
+                    "range": zero_max,
+                    "units": ""
+                },
+                "sd": {
+                    "name": "Cumulative forward progression linearity sd",
+                    "range": zero_max,
+                    "units": ""
+                }
+            }
         },
         "direction": {
             "name": "Direction",
             "range": zero_2pi,
-            "units": angularunits
+            "units": radunits
         },
         "directional_change": {
             "name": "Directional change",
             "range": zero_2pi,
-            "units": angularunits
+            "units": degreeunits
         },
         "cum_sum_directional_change": {
             "name": "Cumulative sum directional change",
-            "range": zero_2pi,
-            "units": angularunits
+            "range": zero_360,
+            "units": degreeunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative sum directional change min",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "max": {
+                    "name": "Cumulative sum directional change max",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "median": {
+                    "name": "Cumulative sum directional change median",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "mean": {
+                    "name": "Cumulative sum directional change mean",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "sd": {
+                    "name": "Cumulative sum directional change sd",
+                    "range": zero_360,
+                    "units": degreeunits
+                }
+            }
         },
         "cum_mean_directional_change": {
             "name": "Cumulative mean directional change",
-            "range": zero_2pi,
-            "units": angularunits
+            "range": zero_360,
+            "units": degreeunits,
+            "agg": {
+                "min": {
+                    "name": "Cumulative mean directional change min",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "max": {
+                    "name": "Cumulative mean directional change max",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "median": {
+                    "name": "Cumulative mean directional change median",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "mean": {
+                    "name": "Cumulative mean directional change mean",
+                    "range": zero_360,
+                    "units": degreeunits
+                },
+                "sd": {
+                    "name": "Cumulative mean directional change sd",
+                    "range": zero_360,
+                    "units": degreeunits
+                }
+            }
         },
-        "cum_mean_directional_change_rate": {
+        "cum_mean_directional_change_rate": {  # TODO: Missing in timepoints stats
             "name": "Cumulative mean directional change rate",
             "range": zero_max,
-            "units": ""
+            "units": degreerateunits
+        },
+        "instantaneous_direction": {
+            "name": "Instantaneous Direction",
+            "range": zero_2pi,
+            "units": radunits,
+            "agg": {
+                "mean": {
+                    "name": "Instantaneous direction mean",
+                    "range": zero_2pi,
+                    "units": radunits
+                },
+                "var": {
+                    "name": "Instantaneous direction var",
+                    "range": zero_2pi,
+                    "units": radunits
+                }
+            }
         },
         "cum_direction_mean": {
-            "name": "Cumulative direction mean",
+            "name": "Cumulative mean direction",
             "range": zero_2pi,
-            "units": angularunits
+            "units": radunits,
+            "agg": {
+                "mean": {
+                    "name": "Cumulative mean direction mean",
+                    "range": zero_2pi,
+                    "units": radunits
+                },
+                "var": {
+                    "name": "Cumulative mean direction var",
+                    "range": zero_one,
+                    "units": ""
+                }
+            }
         },
         "cum_direction_var": {
             "name": "Cumulative direction variance",
@@ -213,51 +518,58 @@ class MetricMap:
         "direction_mean": {
             "name": "Direction Mean",
             "range": zero_2pi,
-            "units": angularunits
+            "units": radunits
         },
         "mean_directional_change": {
             "name": "Mean Directional Change",
             "range": zero_2pi,
-            "units": angularunits
+            "units": degreeunits
         },
         "mean_directional_change_rate": {
             "name": "Mean Directional Change Rate",
             "range": zero_max,
-            "units": ""
+            "units": degreerateunits
         },
         "time_lag": {
             "name": "Time Lag",
             "range": zero_max,
-            "units": ""
+            "units": timeunits
         },
         "MSD": {
             "name": "MSD",
             "range": zero_max,
-            "units": ""
+            "units": f"{spatialunits}²"
         },
         "msd": {
             "name": "msd",
             "range": zero_max,
-            "units": ""
+            "units": f"{spatialunits}²"
         },
         "directional_change_mean": {
             "name": "Directional Change Mean",
             "range": zero_2pi,
-            "units": angularunits
+            "units": degreeunits
         },
     }
 
-    def get_readable_name(self, metric: str) -> str:
-        if metric not in self.METRIC_MAP:
+    @staticmethod
+    def get_readable_name(metric: str) -> str:
+        if metric not in MetricMap.METRIC_MAP:
             log(f"Failed to recognize <metric>: '{metric}'.", class_="ValueWarning")
             return metric
-        return self.METRIC_MAP[metric]["name"]
+        return MetricMap.METRIC_MAP[metric]["name"]
 
     def get_units(self, metric: str) -> str:
         if metric not in self.METRIC_MAP:
             log(f"Failed to recognize <metric>: '{metric}'.", class_="ValueWarning")
             return "?"
         return self.METRIC_MAP[metric]["units"]
+
+    def get_label(self, metric: str) -> str:
+        units = self.get_units(metric)
+        if units != "":
+            units = f" [{units}]"
+        return self.get_readable_name(metric) + units
 
     @staticmethod
     def get_range(

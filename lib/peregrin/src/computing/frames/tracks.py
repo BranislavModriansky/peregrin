@@ -3,72 +3,52 @@ from __future__ import annotations
 import polars as pl
 from typing import Optional
 
-from ...messages import log
+from ...messages import log, EMPTY_DATA_COMP
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
 from ..frame_utils import assign_track_uid, resolve_timeinterval
 from ..metrics import MetricRegistry, build_subset
-from .schemas import cast_categoricals, data_columns
+from .schemas import cast_categoricals, data_columns, category_columns
 from ..settings import StatSettings
 from ..stats import BootstrapConfig
 
 
-_EMPTY_DATA_MESSAGE = "Input DataFrame is empty. No computations performed."
-
 
 def compute_tracks(
+    data: pl.DataFrame,
     registry: MetricRegistry,
     settings: StatSettings,
     bootstrap_config: BootstrapConfig,
     timeinterval: Optional[float],
     *,
-    data: pl.DataFrame,
-    subset: str | list[str] | tuple[str, ...] | set[str] | None = None,
+    subset: Optional[str | list[str]],
     **_
 ) -> pl.DataFrame:
-    """Compute per-track metrics from spot-level data."""
+    
     if is_empty(data):
-        log(_EMPTY_DATA_MESSAGE, class_="EmptyDataError")
+        log(EMPTY_DATA_COMP, class_="EmptyDataError")
         return pl.DataFrame(schema=data_columns("tracks", ignore_error=True))
 
     data = ensure_polars(data).clone()
-    category_columns = [
-        column
-        for column in data_columns("tracks", data, dtype="categorical")
-        if column in data.columns
-    ]
-    data = assign_track_uid(data)
+
     data = data.sort(["track_uid", "time_point"])
 
-    timeinterval = resolve_timeinterval(data, timeinterval)
-    data = enrich_spots(data, timeinterval=timeinterval)
-
-    stashed_columns = [
-        column
-        for column in category_columns
-        if column not in ("track_id", "track_uid")
-    ]
-    stash = data.select(["track_uid"] + stashed_columns).unique(
+    data = enrich_spots(data, timeinterval = resolve_timeinterval(data, timeinterval))
+    
+    stash = data.select(category_columns(data, exclude="track_id")).unique(
         subset=["track_uid"],
-        keep="first",
+        keep="first"
     )
 
-    if subset is not None:
-        subset = build_subset(
-            subset,
-            {
-                "directionality": ["track_displacement", "track_length"],
-                "straightness": ["greatest_distance", "track_length"],
-            },
-            {"speed": lambda item: "speed" if item.startswith("speed") else item},
-        )
+    subset = build_subset(subset) if subset is not None else None
+
     requested = registry.resolve(subset)
     context = {
         "data": data,
         "group_by": ["track_uid"],
         "stat_settings": settings,
         "bootstrap_config": bootstrap_config,
-        "timeinterval": timeinterval,
+        "timeinterval": timeinterval
     }
     aggregate = registry.compute(requested, context)
 
@@ -76,12 +56,11 @@ def compute_tracks(
         pl.col("track_id").first()
     )
     aggregate = original_ids.join(aggregate, on="track_uid", how="right")
-    output = stash.join(aggregate, on="track_uid", how="right")
+    out = stash.join(aggregate, on="track_uid", how="right")
 
-    keep = [
-        column
-        for column in output.columns
-        if column in data_columns("tracks", data)
-    ]
-    output = output.select(keep).unique(maintain_order=True)
-    return cast_categoricals(output, "tracks")
+    out = out.select([
+        col for col in out.columns
+        if col in data_columns("tracks", data)]
+    ).unique(maintain_order=True)
+
+    return cast_categoricals(out, "tracks")

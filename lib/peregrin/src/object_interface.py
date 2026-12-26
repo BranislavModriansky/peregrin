@@ -154,10 +154,7 @@ class DataObject(Calculator):
 
     def __init__(self) -> None:
         super().__init__()
-        self.spots_df: Optional[pl.DataFrame] = None
-        self.tracks_df: Optional[pl.DataFrame] = None
-        self.timepoints_df: Optional[pl.DataFrame] = None
-        self.timelags_df: Optional[pl.DataFrame] = None
+        self._data: Optional[pl.DataFrame] = None
 
 
     # Creates a DataObject instance with pre-computed spot data for intuitive method chaining.
@@ -199,13 +196,13 @@ class DataObject(Calculator):
         -----
         >>> loaded_data_object = create_object(df)
     
-        >>> spots_df = loaded_data_object.compute_spots()             # per-trajectory-point statistics
-        >>> tracks_df = loaded_data_object.compute_tracks()           # per-whole-trajectory statistics
-        >>> timepoints_df = loaded_data_object.compute_timepoints()   # per-time-point statistics
-        >>> timelags_df = loaded_data_object.compute_timelags()       # per-time-interval statistics
+        >>> spots_df = loaded_data_object.spots_data()             # per-trajectory-point statistics
+        >>> tracks_df = loaded_data_object.tracks_data()           # per-whole-trajectory statistics
+        >>> timepoints_df = loaded_data_object.timepoints_data()   # per-time-point statistics
+        >>> timelags_df = loaded_data_object.timelags_data()       # per-time-interval statistics
     
-        >>> loaded_data_object.plot_tracks()                          # reconstruct trajectories
-        >>> loaded_data_object.plot_msd(band='sem')                   # MSD plot
+        >>> loaded_data_object.plot_tracks()                       # reconstruct trajectories
+        >>> loaded_data_object.plot_msd(band='sem')                # MSD plot
 
         Documentation
         -------------
@@ -221,43 +218,26 @@ class DataObject(Calculator):
             bootstrap_resamples=kw.get("bootstrap_resamples", self.bootstrap_resamples)
         )
 
-        self.spots_df: Optional[pl.DataFrame] = None
-        self.tracks_df: Optional[pl.DataFrame] = None
-        self.timepoints_df: Optional[pl.DataFrame] = None
-        self.timelags_df: Optional[pl.DataFrame] = None
-
         try:
-            self.spots_df = self.spots(df, **kw)
+            self._data = self.spots(df, **kw)
         except AttributeError:
             log("Could not find expected attributes, please make sure <df> is a result of load_data(...).", class_="AttributeError")
         except Exception as e:
             log(f"Failed to initiate the object instance at spots computation: {e}. Please make sure <df> is a result of load_data(...).", class_="FailedError")
 
-        self.spots_df = self.spots(df, **kw)
-
-        # Invalidate downstream caches on new input.
-        self.tracks_df = None
-        self.timepoints_df = None
-        self.timelags_df = None
-
         return self
-
 
     # Representation of the DataObject instance
     def __repr__(self) -> str:
-        if self.spots_df is None:
+        if self._data is None:
             return f"<DataObject: empty, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples})>"
         else:
             from .computing import calculator as calc
-            categories = calc.category_columns(self.spots_df)
-            return f"<DataObject: bytes={getsizeof(self)}, category_counts={ {cat: self.spots_df.select(cat).unique().height for cat in categories} }, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples}, metadata={self.metadata})>"
+            categories = calc.category_columns(self._data)
+            return f"<DataObject: bytes={getsizeof(self)}, category_counts={ {cat: self._data.select(cat).unique().height for cat in categories} }, (inferential_error={self.inferential_error}, bootstrap_ci={self.bootstrap_ci}, bootstrap_ci_method={self.bootstrap_ci_method}, ci_confidence={self.ci_confidence}, bootstrap_resamples={self.bootstrap_resamples}, metadata={self.metadata})>"
+        
 
-
-    def _resolve_spots(self, df: Optional[pl.DataFrame]) -> pl.DataFrame:
-        source = df if df is not None else self.spots_df
-        return source
-
-    def compute_spots(self, df: Optional[pl.DataFrame] = None, **kw) -> pl.DataFrame:
+    def spots_data(self, enriched = True, **kw) -> pl.DataFrame:
         """
         Compute per-trajectory-point metrics (previous -> current position).
 
@@ -265,11 +245,6 @@ class DataObject(Calculator):
         ----------
         df : pl.DataFrame
             Input DataFrame <- `load_data(...)` result.
-
-            *Additional keyword arguments:*
-
-        enriched : bool, default False
-            Whether to enrich the DataFrame with cumulative per-trajectory-point metrics.
 
         Returns
         -------
@@ -284,22 +259,15 @@ class DataObject(Calculator):
             - `distance`: Euclidean distance between the previous and the current position.
             - `direction`: Direction of movement between the previous and the current position.
         """
-        if not is_empty(self.spots_df):
-            if (kw.get('enriched', False) 
-                and 'cum_track_length' not in self.spots_df.columns):
-                self.spots_df = self.spots(df, **kw)
-            return self.spots_df
-        return self.spots(df, **kw)
+        return self.spots(self._data, enriched=enriched, **kw)
+        
 
-    def compute_tracks(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, **kw) -> pl.DataFrame:
+    def tracks_data(self, subset: Optional[list[str]] = None, **kw) -> pl.DataFrame:
         """
         Compute per-trajectory metrics.
 
         Parameters
         ----------
-        df : pl.DataFrame
-            Input DataFrame <- `compute_spots(...)` result.
-            
         subset : list[str], optional
             List of given metrics (their names) that are to be computed. If None, all track metrics are computed. 
             Speed metrics are an exception to this rule and are all acquired by simply passing `speed`.
@@ -342,19 +310,14 @@ class DataObject(Calculator):
             - `mean_directional_change_rate`: Mean directional change divided by the time interval. 
                 Mean rate of change in direction along the track.
         """
-        source = self._resolve_spots(df)
-        self.tracks_df = self.tracks(source, subset=subset, **kw)
-        return self.tracks_df
+        return self.tracks(self._data, subset=subset, **kw)
 
-    def compute_timepoints(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
+    def timepoints_data(self, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
         """
         Compute time-point statistics across categories (any of `set`, `subset`, `group`, etc.).
 
         Parameters
         ----------
-        df : pl.DataFrame
-            Input DataFrame <- `compute_spots(...)` result.
-
         subset : list[str], optional
             List of metric names that are to be computed. If None, all available metrics are computed. 
             Valid base metric names: `'cum_track_length'`, `'cum_track_displacement'`, `'cum_greatest_distance'`,
@@ -412,18 +375,18 @@ class DataObject(Calculator):
             - `instantaneous_direction_*`: Instantaneous direction at the current time point.
             - `tracks_contributing`: Number of tracks contributing to the observation at the current time point.
         """
-        source = self._resolve_spots(df)
-        self.timepoints_df = self.timepoints(source, subset=subset, grouping_lvl=grouping_lvl, **kw)
-        return self.timepoints_df
+        return self.timepoints(self._data, subset=subset, grouping_lvl=grouping_lvl, **kw)
 
-    def compute_timelags(self, df: Optional[pl.DataFrame] = None, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
+
+    def timelags_data(self, subset: Optional[list[str]] = None, *, grouping_lvl: Any = 'highest', **kw) -> pl.DataFrame:
         """
-        Compute time-point statistics across categories (any of `set`, `subset`, `group`, etc.).
+        Compute time-lag statistics across categories (any of `set`, `subset`, `group`, etc.).
 
         Parameters
         ----------
-        df : pl.DataFrame
-            Input DataFrame <- `compute_spots(...)` result.
+        subset : list[str], optional
+            List of time-lag metric names that are to be computed. If None, all available metrics are computed. 
+            Valid base metric names: `'MSD'`, `'tracks_contributing'`, `'position_pairs_contributing'` and `'directional_change'`.
 
         subset : list[str], optional
             List of metric names that are to be computed. If None, all available metrics are computed. 
@@ -475,9 +438,7 @@ class DataObject(Calculator):
         Pair-building stays numpy-vectorized, all aggregation runs through a
         single polars group aggregation per grouping level.
         """
-        source = self._resolve_spots(df)
-        self.timelags_df = self.timelags(source, subset=subset, grouping_lvl=grouping_lvl, **kw)
-        return self.timelags_df
+        return self.timelags(self._data, subset=subset, grouping_lvl=grouping_lvl, **kw)
 
 
     def time_series(
@@ -511,7 +472,6 @@ class DataObject(Calculator):
         *,
         log: bool = True,
         linear_fit: bool = True,
-        timelags_data: pl.DataFrame = None,
         **kw
     ):
         from .graph_assembly.graphs.msd._plot import plot_msd
@@ -520,8 +480,7 @@ class DataObject(Calculator):
         if get_func:
             return plot_msd
 
-        data = timelags_data if timelags_data is not None else self.spots_df
-        return plot_msd(data, categories, band, log=log, linear_fit=linear_fit, **kw)
+        return plot_msd(self._data, categories, band, log=log, linear_fit=linear_fit, **kw)
 
 
     # def plot_turn_angles(self, *, grouping_lvl: Any = 'highest', **kw):

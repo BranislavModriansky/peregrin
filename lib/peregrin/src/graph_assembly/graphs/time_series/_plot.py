@@ -36,11 +36,11 @@ class ColormeshTS(_BaseTS):
 
     @property
     def figsize(self):
-        return self.kw.get('figsize', (6, 5))
+        return self.kw.get('figsize', (7, 6))
 
-    @property
-    def dpi(self):
-        return self.kw.get('dpi', 100)
+    # @property
+    # def dpi(self):
+    #     return self.kw.get('dpi', 100)
 
 
     def __call__(
@@ -51,7 +51,7 @@ class ColormeshTS(_BaseTS):
         category: Optional[dict[str, list[str] | str]] = None,
         *,
         line: Optional[Literal['mean', 'median', 'min-max'] | list[Literal['mean', 'median', 'min-max']]] = ['mean', 'median', 'min-max'],
-        bins: int = 25,
+        bins: int = 25,  # TODO: make an algorithm to determine optimal bin count
         **kw
     ):
         data = ensure_polars(data).clone()
@@ -74,7 +74,7 @@ class ColormeshTS(_BaseTS):
         self.figure, (ax_h, ax_n) = plt.subplots(
             2, 1,
             sharex = True,
-            dpi = self.dpi,
+            # dpi = self.dpi,
             figsize = self.figsize,
             layout="constrained",
             height_ratios = self.kw.get("height_ratios", [4, 1])
@@ -143,13 +143,12 @@ class ColormeshTS(_BaseTS):
             color  = self.kw.get("text_color", "white" if dark_bg else "black"),
             weight = self.kw.get("title_weight", "bold")
         )
-        units = calc.get_units(metric)
         ax.set_ylabel(
-            f"{y_col} " + f"[{units}]" if units != "" else "",
+            calc.get_label(y_col),
             color  = self.kw.get("text_color", "white" if dark_bg else "black"),
             weight = self.kw.get("label_weight", "normal")
         )
-        # ax.set_ylim(y_edges[0], y_edges[-1])
+        ax.set_xlim(calc.get_range(metric = x_col, a = x_edges))
         ax.set_ylim(calc.get_range(metric = metric, a = y_edges, shift_max = lambda x: x * 1.05))
 
         self._add_cbar(ax, cmap, fraction.min(), fraction.max())
@@ -218,8 +217,8 @@ class ColormeshTS(_BaseTS):
 
         ax.set_ylim(0, max(counts) * 1.05)
         ax.tick_params(axis="y", length=0)
-        units = calc.get_units(x_col)
-        ax.set_xlabel(f"{x_col} " + f"[{units}]" if units != "" else "")
+
+        ax.set_xlabel(calc.get_label(x_col))
         ax.set_ylabel("Tracks\ncontributing")
 
 
