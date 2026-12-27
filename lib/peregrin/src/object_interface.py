@@ -167,6 +167,11 @@ class DataObject(Calculator):
         df : pl.DataFrame
             Input DataFrame acquired with :func:`load_data`.
 
+        smoothing_window : int, optional, default None
+            Trailing rolling-mean window applied independently to each track before
+            calculating metrics. The first and last coordinates of every track are
+            preserved; smoothing is disabled by default.
+
         inferential_error : bool, optional, default False
             If True, enables inferative error (sem) computation for group statistics in
             :meth:`compute_timepoints` and :meth:`compute_timelags` result DataFrames.
@@ -451,7 +456,7 @@ class DataObject(Calculator):
         **kw,
     ):
         from .graph_assembly.graphs.time_series import plot_timeseries
-        data = timepoints_data if timepoints_data is not None else self.spots_df
+        data = timepoints_data if timepoints_data is not None else self.spots_data
         return plot_timeseries(data, metric, stat, categories, band, **kw)
 
 
@@ -463,7 +468,7 @@ class DataObject(Calculator):
         if get_func:
             return plot_tracks
         
-        return plot_tracks(self.spots_df, **kw)
+        return plot_tracks(self._data, **kw)
 
     def plot_msd(
         self,
