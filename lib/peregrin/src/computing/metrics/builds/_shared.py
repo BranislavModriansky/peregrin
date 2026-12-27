@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Callable, Optional
 
 import numpy as np
 import polars as pl
@@ -13,41 +13,41 @@ from ...stats.bootstrap import BootstrapConfig, ci
 
 def metric_stats(
     src: str,
-    out: str | None = None,
+    out: Optional[str] = None,
     *,
     circ: bool = False,
 ) -> Callable[[dict], dict[str, object]]:
     """Build descriptive and inferential statistics for one source column."""
-    output = out or src
+    out = out or src
 
-    def linear(context: dict) -> dict[str, object]:
-        settings: StatSettings = context["stat_settings"]
+    def _lin(ctx: dict) -> dict[str, object]:
+        settings: StatSettings = ctx["stat_settings"]
         expressions: dict[str, object] = {
-            f"{output}_min": pl.col(src).min(),
-            f"{output}_max": pl.col(src).max(),
-            f"{output}_mean": pl.col(src).mean(),
-            f"{output}_median": pl.col(src).median(),
-            f"{output}_sd": pl.col(src).std(),
+            f"{out}_min": pl.col(src).min(),
+            f"{out}_max": pl.col(src).max(),
+            f"{out}_mean": pl.col(src).mean(),
+            f"{out}_median": pl.col(src).median(),
+            f"{out}_sd": pl.col(src).std(),
         }
         if settings.inferential_error:
-            expressions[f"{output}_sem"] = pl_expr_sem(src)
+            expressions[f"{out}_sem"] = pl_expr_sem(src)
         if settings.bootstrap_ci:
-            expressions[f"{output}_ci"] = bootstrap_ci_post(
-                context, src=src, out=output
+            expressions[f"{out}_ci"] = bootstrap_ci_post(
+                ctx, src=src, out=out
             )
         return expressions
 
-    def circular(context: dict) -> dict[str, object]:
+    def _circ(ctx: dict) -> dict[str, object]:
         return {
-            f"{output}_mean": pl_expr_circ_mean(src),
-            f"{output}_var": pl_expr_circ_var(src),
+            f"{out}_mean": pl_expr_circ_mean(src),
+            f"{out}_var": pl_expr_circ_var(src),
         }
 
-    return circular if circ else linear
+    return _circ if circ else _lin
 
 
 def bootstrap_ci_post(
-    context: dict,
+    ctx: dict,
     *,
     src: str,
     out: str,
@@ -56,9 +56,9 @@ def bootstrap_ci_post(
 ) -> Callable:
     """Create a post-aggregation step that computes one CI per group."""
     helper = f"__list_{out}_ci"
-    context.setdefault("extra_exprs", {})[helper] = pl.col(src)
+    ctx.setdefault("extra_exprs", {})[helper] = pl.col(src)
 
-    def postprocess(output: pl.DataFrame, call_context: dict) -> pl.DataFrame:
+    def postprocess(out: pl.DataFrame, call_context: dict) -> pl.DataFrame:
         settings: StatSettings = call_context["stat_settings"]
         config: BootstrapConfig = call_context.get(
             "bootstrap_config", BootstrapConfig()
@@ -67,7 +67,7 @@ def bootstrap_ci_post(
         if statistic is not None:
             effective = settings.with_overrides(ci_statistic=statistic)
 
-        lists = output[helper]
+        lists = out[helper]
         lengths = lists.list.len().fill_null(0).to_numpy().astype(np.int64, copy=False)
         flattened = lists.explode(empty_as_null=True).to_numpy().astype(
             np.float64, copy=False
@@ -91,7 +91,7 @@ def bootstrap_ci_post(
             intervals = [bounds(values) for values in groups]
 
         label = settings.get_ci_label(hide_ci_statistic)
-        return output.with_columns(
+        return out.with_columns(
             pl.Series(
                 f"{out}_{label}_low",
                 [interval[0] for interval in intervals],

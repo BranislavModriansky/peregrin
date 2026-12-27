@@ -7,11 +7,11 @@ from ...messages import log
 import polars as pl
 from typing import Optional
 from ...utils import get_alias
-from ...computing import TIMEUNITS_ALIASES, SPATIALUNITS_ALIASES
+from ...unit_aliases import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
 
 
 @dataclass
-class Metadata:
+class InputMetadata:
     """
     Input metadata container.
 
@@ -36,7 +36,7 @@ class Metadata:
     timeinterval: Optional[float] = None
     nframes: Optional[int] = None
     columns: set[str] = field(default_factory=set)
-    file_metadata: dict[str, Metadata] = field(default_factory=dict)
+    file_metadata: dict[str, InputMetadata] = field(default_factory=dict)
 
     def __setattr__(self, name, value):
         if value is not None:
@@ -110,14 +110,14 @@ class Metadata:
             self.columns = set()
             log(f"Inconsistent columns across input files -> found {len(all_columns)} distinct schemas.",
                 class_="DataLoaderWarning")
-            
 
-class PeregrinDF:
-    """ Wrapper around a polars DataFrame for carrying a `.metadata` (Metadata) attribute. """
 
-    def __init__(self, df: pl.DataFrame, metadata: Metadata = None):
+class PeregrinInputDF:
+    """ Wrapper around a polars DataFrame for carrying a `.metadata` (InputMetadata) attribute. """
+
+    def __init__(self, df: pl.DataFrame, metadata: InputMetadata):
         self._df = df
-        self._metadata = metadata or Metadata()
+        self._metadata = metadata or InputMetadata()
 
     # Property for accessing the underlying polars DataFrame
     @property
@@ -126,7 +126,7 @@ class PeregrinDF:
 
     # Property for accessing the metadata
     @property
-    def metadata(self) -> Metadata:
+    def metadata(self) -> InputMetadata:
         return self._metadata
 
     @property
@@ -172,3 +172,78 @@ class PeregrinDF:
     # Delegate representation to the underlying polars DataFrame
     def __repr__(self):
         return repr(self._df)
+
+
+class PeregrinDF(pl.DataFrame):
+    """Polars DataFrame carrying immutable Peregrin metadata."""
+
+    __slots__ = ("_timeunits", "_spatialunits", "_timeinterval")
+    _METADATA_ATTRIBUTES = frozenset({
+        "timeunits", 
+        "spatialunits", 
+        "timeinterval", 
+        "_timeunits", 
+        "_spatialunits", 
+        "_timeinterval"
+    })
+
+    def __init__(
+        self,
+        df: pl.DataFrame | PeregrinInputDF,
+        /,
+        timeunits: str = None,
+        spatialunits: str = None,
+        timeinterval: float = None
+    ):
+        _timeunits    = getattr(df, "timeunits", timeunits)
+        _spatialunits = getattr(df, "spatialunits", spatialunits)
+        _timeinterval = getattr(df, "timeinterval", timeinterval)
+        
+        if not isinstance(df, pl.DataFrame):
+            log("PeregrinDF requires a Polars DataFrame or a compatible input.", class_=TypeError)
+
+        super().__init__(df)
+        object.__setattr__(
+            self,
+            "_timeunits",
+            get_alias(_timeunits, TIMEUNITS_ALIASES)
+        )
+        object.__setattr__(
+            self,
+            "_spatialunits",
+            get_alias(_spatialunits, SPATIALUNITS_ALIASES)
+        )
+        object.__setattr__(
+            self,
+            "_timeinterval",
+            _timeinterval
+        )
+
+    def __setattr__(self, name, value):
+        if name in self._METADATA_ATTRIBUTES:
+            raise AttributeError(f"{name} is immutable on PeregrinDF.")
+        super().__setattr__(name, value)
+
+    @property
+    def df(self) -> PeregrinDF:
+        return self
+
+    @property
+    def timeunits(self) -> Optional[str]:
+        return self._timeunits
+
+    @property
+    def spatialunits(self) -> Optional[str]:
+        return self._spatialunits
+
+    @property
+    def timeinterval(self) -> Optional[float]:
+        return self._timeinterval
+
+    def clone(self) -> PeregrinDF:
+        return PeregrinDF(
+            super().clone(),
+            timeunits=self.timeunits,
+            spatialunits=self.spatialunits,
+            timeinterval=self.timeinterval,
+        )

@@ -16,7 +16,7 @@ from ...computing.metrics.unit_converter import SPATIALUNITS_ALIASES, TIMEUNITS_
 import io
 
 
-from .metadata_manager import PeregrinDF, Metadata
+from .metadata_manager import PeregrinInputDF, InputMetadata
 from .directory_reader import make_tree, FileTree, ensure_cached, is_remote
 
 
@@ -199,7 +199,7 @@ class DataLoader:
         self.kwargs = map_aliases(kwargs, self.KEYWORD_ALIASES)
 
         # Per-load metadata container
-        self.metadata = Metadata()
+        self.metadata = InputMetadata()
 
         self.id_col = colnames['id']
         self.t_col  = colnames['t']
@@ -244,7 +244,7 @@ class DataLoader:
             df, raw_metadata = self._read_file(filepath)
             per_file_metadata = self._filter_metadata(raw_metadata)
             if ignore_metadata:
-                active_metadata = Metadata(
+                active_metadata = InputMetadata(
                     spatialunits=self.kwargs.get('spatialunits'),
                     timeunits=self.kwargs.get('timeunits'),
                     columns=set(df.columns),
@@ -253,7 +253,7 @@ class DataLoader:
                 file_metadata.update(per_file_metadata)
                 active_metadata = next(
                     iter(per_file_metadata.values()),
-                    Metadata(),
+                    InputMetadata(),
                 )
             df = self._extract(df, active_metadata)
 
@@ -264,7 +264,7 @@ class DataLoader:
 
             records.append(df)
 
-        self.metadata = Metadata(file_metadata=file_metadata)
+        self.metadata = InputMetadata(file_metadata=file_metadata)
         result = self._merge(records, used_categories)
         result = calc.assign_track_uid(result)
 
@@ -290,18 +290,18 @@ class DataLoader:
 
 
     def _attach_metadata(self, result):
-        """Attach the per-load Metadata object to the merged result."""
+        """Attach the per-load InputMetadata object to the merged result."""
         if isinstance(result, pl.DataFrame):
-            result = PeregrinDF(result, self.metadata)
+            result = PeregrinInputDF(result, self.metadata)
         elif isinstance(result, dict):
             self._attach_metadata_dict(result)
         return result
 
     def _attach_metadata_dict(self, node):
-        """Attach the per-load Metadata object to all DataFrames in the dictionary."""
+        """Attach the per-load InputMetadata object to all DataFrames in the dictionary."""
         for key, val in node.items():
             if isinstance(val, pl.DataFrame):
-                node[key] = PeregrinDF(val, self.metadata)
+                node[key] = PeregrinInputDF(val, self.metadata)
             elif isinstance(val, dict):
                 self._attach_metadata_dict(val)
 
@@ -435,7 +435,7 @@ class DataLoader:
         return stem
 
 
-    def _extract(self, df: pl.DataFrame, metadata: Metadata) -> pl.DataFrame:
+    def _extract(self, df: pl.DataFrame, metadata: InputMetadata) -> pl.DataFrame:
         """
         Extract the essential columns from the DataFrame, cast them to Float64,
         handle optional retention of additional columns, drop nulls, and apply
@@ -797,7 +797,7 @@ class DataLoader:
     def _convert_spatial(
         self,
         df: pl.DataFrame,
-        metadata: Metadata,
+        metadata: InputMetadata,
     ) -> pl.DataFrame:
         if metadata.spatialunits in (None, ""):
             log("No spatial units found in imported files. Please specify the spatial units using <spatialunits = 'unit'>.", class_='DataLoaderWarning')
@@ -838,7 +838,7 @@ class DataLoader:
     def _convert_time(
         self,
         df: pl.DataFrame,
-        metadata: Metadata,
+        metadata: InputMetadata,
     ) -> pl.DataFrame:
 
         if metadata.timeunits in (None, ""):
@@ -879,10 +879,10 @@ class DataLoader:
     def _filter_metadata(
         self,
         metadata: Dict[str, dict],
-    ) -> Dict[str, Metadata]:
-        """Convert each reader's metadata mapping to an Metadata object."""
+    ) -> Dict[str, InputMetadata]:
+        """Convert each reader's metadata mapping to an InputMetadata object."""
         return {
-            file_name: Metadata(
+            file_name: InputMetadata(
                 spatialunits=meta.get('spatialunits'),
                 timeunits=meta.get('timeunits'),
                 timeinterval=meta.get('timeinterval'),

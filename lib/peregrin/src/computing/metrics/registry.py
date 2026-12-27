@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import polars as pl
 
@@ -39,7 +39,7 @@ class MetricRegistry:
     def metrics(self) -> list[str]:
         return list(self._order)
 
-    def resolve(self, subset: str | list[str] | tuple[str, ...] | set[str] | None = None) -> list[str]:
+    def resolve(self, subset: Optional[str | list[str]] = None) -> list[str]:
         if subset is None:
             return self.metrics
         if isinstance(subset, str):

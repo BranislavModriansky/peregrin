@@ -1,0 +1,2 @@
+EMPTY_DATA_COMP = "Input DataFrame is empty. No computations performed."
+INSUFFICIENT_TIMEPOINTS = "Not enough time points available for time interval statistics computations. No computations performed."
