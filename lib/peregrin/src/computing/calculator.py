@@ -18,7 +18,7 @@ from .metrics import (
     build_timelags_registry,
     build_tracks_registry
 )
-from .frames.schemas import (
+from .frames.column_schemas import (
     CATEGORY_COLUMNS,
     category_columns,
     data_columns

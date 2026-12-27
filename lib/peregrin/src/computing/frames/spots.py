@@ -3,16 +3,17 @@ from typing import Optional
 import numpy as np
 import polars as pl
 
+from ...data_handling import PeregrinDF
 from ...messages import log, EMPTY_DATA_COMP
-from ...utils import ensure_polars, is_empty
+from ...utils import is_empty, ensure_polars
 from ..frame_utils import assign_track_uid, resolve_timeinterval
-from .schemas import cast_categoricals, data_columns, category_columns
+from .column_schemas import cast_categoricals, data_columns, category_columns
 
 import polars as pl
 from scipy.spatial.distance import cdist
 
 
-def cum_greatest_distance(x, y, /, block: int = 1024) -> np.ndarray:
+def greatest_distance(x, y, /, block: int = 1024) -> np.ndarray:
     """ Greatest pairwise distance among points 0..i, for each i. """
     size = len(x)
     farthest = np.full(size, np.nan)
@@ -33,7 +34,7 @@ def enrich_spots(
     timeinterval: Optional[float] = None
 ) -> pl.DataFrame:
     
-    if all(col in data.columns for col in {"cum_track_length"}): # FIXME: make a checker for enriched spots that checks all the metrics that are in the enriched frame 
+    if all(col in data.columns for col in {"track_length"}): # FIXME: make a checker for enriched spots that checks all the metrics that are in the enriched frame 
         return data
 
     if timeinterval is None:
@@ -49,133 +50,144 @@ def enrich_spots(
     greatest_distances = np.empty(len(data))  # initializes an array for storing greatest distances
     start = 0  # starting track index
     for span in spans:
-        greatest_distances[start:start + span] = cum_greatest_distance(
+        greatest_distances[start:start + span] = greatest_distance(
             x_values[start:start + span],
             y_values[start:start + span]
         )
         start += span
 
     data = data.with_columns(
+        # Instantaneous speed
+        (pl.col("distance") / timeinterval)
+         .alias("instantaneous_speed"),
         # Cumulative count of time points per track
         pl.col("time_point").cum_count().over("track_uid").cast(pl.Float64).alias("_cumcount"),
         # Cumulative sum of track length
-        pl.col("distance").cum_sum().over("track_uid").alias("cum_track_length"),
+        pl.col("distance").cum_sum().over("track_uid").alias("track_length"),
         # Cumulative track displacement
         ((pl.col("x_coordinate") - pl.col("x_coordinate").first().over("track_uid")).pow(2)
          + (pl.col("y_coordinate") - pl.col("y_coordinate").first().over("track_uid")).pow(2))
-         .sqrt().alias("cum_track_displacement"),
+         .sqrt().alias("track_displacement"),
     ).with_columns(
-        pl.when(pl.col("cum_track_displacement") == 0)
+        pl.when(pl.col("track_displacement") == 0)
           .then(None)
-          .otherwise(pl.col("cum_track_displacement"))
-         .alias("cum_track_displacement")
+          .otherwise(pl.col("track_displacement"))
+         .alias("track_displacement")
     )
     data = data.with_columns(
         # Cumulative greatest distance
-        pl.Series("cum_greatest_distance", greatest_distances, dtype=pl.Float64)
+        pl.Series("greatest_distance", greatest_distances, dtype=pl.Float64)
     )
     data = data.with_columns(
         # Cumulative straightness
-        (pl.col("cum_greatest_distance")
-         / pl.when(pl.col("cum_track_length") == 0)
+        (pl.col("greatest_distance")
+         / pl.when(pl.col("track_length") == 0)
              .then(None)
-             .otherwise(pl.col("cum_track_length")))
-         .alias("cum_straightness"),
+             .otherwise(pl.col("track_length")))
+         .alias("straightness"),
         # Cumulative directionality
-        (pl.col("cum_track_displacement")
-         / pl.when(pl.col("cum_track_length") == 0)
+        (pl.col("track_displacement")
+         / pl.when(pl.col("track_length") == 0)
              .then(None)
-             .otherwise(pl.col("cum_track_length")))
-         .alias("cum_directionality"),
+             .otherwise(pl.col("track_length")))
+         .alias("directionality"),
         # Cumulative mean speed
-        (pl.col("cum_track_length")
+        (pl.col("track_length")
          / pl.when(elapsed == 0)
              .then(None)
              .otherwise(elapsed))
-         .alias("cum_speed_mean"),
+         .alias("speed"),
     ).with_columns(
         # Cumulative mean straight line speed
-        (pl.col("cum_track_displacement") 
+        (pl.col("track_displacement") 
          / (pl.col("_cumcount") * timeinterval))
-         .alias("cum_mean_straight_line_speed")
+         .alias("mean_straight_line_speed")
     ).with_columns(
         # Cumulative forward progression linearity
-        (pl.col("cum_mean_straight_line_speed")
-         / pl.col("cum_speed_mean"))
-         .alias("cum_forward_progression_linearity")
+        (pl.col("mean_straight_line_speed")
+         / pl.col("speed"))
+         .alias("forward_progression_linearity")
     )
     data = data.with_columns(
         # Directional change in degrees
-        ((pl.col("direction") - pl.col("direction").shift(1))
+        ((pl.col("instantaneous_direction") - pl.col("instantaneous_direction").shift(1))
           .over("track_uid") + np.pi)
          .mod(2 * np.pi)
          .sub(np.pi)
          .abs()
          .degrees()
-         .alias("directional_change")
+         .alias("instantaneous_directional_change")
     ).with_columns(
         # Cumulative sum of directional change
-        pl.col("directional_change").cum_sum().over("track_uid").alias("cum_sum_directional_change"),
+        pl.col("instantaneous_directional_change").cum_sum().over("track_uid").alias("cum_sum_directional_change"),
         # Valid count of directional changes
-        pl.col("directional_change").is_not_null().cum_sum().over("track_uid").cast(pl.Float64).alias("_valid_count")
+        pl.col("instantaneous_directional_change").is_not_null().cum_sum().over("track_uid").cast(pl.Float64).alias("_valid_count")
     ).with_columns(
         # Cumulative mean directional change
         (pl.col("cum_sum_directional_change")
          / pl.when(pl.col("_valid_count") == 0)
              .then(None)
              .otherwise(pl.col("_valid_count")))
-         .alias("cum_mean_directional_change")
+         .alias("mean_directional_change")
     ).with_columns(
         # Fill missing cumulative mean directional change with None if directional change is missing
-        pl.when(pl.col("directional_change").is_null())
+        pl.when(pl.col("instantaneous_directional_change").is_null())
           .then(None)
-          .otherwise(pl.col("cum_mean_directional_change"))
-         .alias("cum_mean_directional_change")
+          .otherwise(pl.col("mean_directional_change"))
+         .alias("mean_directional_change")
     ).with_columns(
         # Cumulative mean directional change rate
-        (pl.col("cum_mean_directional_change")
+        (pl.col("mean_directional_change")
          / (pl.col("_cumcount") * timeinterval))
-         .alias("cum_mean_directional_change_rate")
+         .alias("mean_directional_change_rate")
     )
     data = data.with_columns(
         # Cumulative sums of sine and cosine of direction, and number of angles
-        pl.col("direction").sin().cum_sum().over("track_uid").alias("_cum_sin"),
-        pl.col("direction").cos().cum_sum().over("track_uid").alias("_cum_cos"),
+        pl.col("instantaneous_direction").sin().cum_sum().over("track_uid").alias("_cum_sin"),
+        pl.col("instantaneous_direction").cos().cum_sum().over("track_uid").alias("_cum_cos"),
         # Number of angles = cumulative count - 1
         (pl.col("_cumcount") - 1).alias("_n_angles")
     ).with_columns(
-        pl.arctan2(pl.col("_cum_sin"), pl.col("_cum_cos")).alias("cum_direction_mean"),
+        pl.arctan2(pl.col("_cum_sin"), pl.col("_cum_cos")).alias("direction"),
         # Cumulative mean direction circular variance TODO: fill in missing reference for the used formula (in bc. thesis)
         (1.0 - (pl.col("_cum_sin").pow(2) + pl.col("_cum_cos").pow(2)).sqrt()
          / pl.when(pl.col("_n_angles") == 0).then(None).otherwise(pl.col("_n_angles")))
-         .alias("cum_direction_var"),
+         .alias("direction_var"),
     ).with_columns(
         # Set cumulative direction variance to None if there are not enough angles
         pl.when(pl.col("_n_angles") <= 1)
           .then(None)
-          .otherwise(pl.col("cum_direction_var"))
-         .alias("cum_direction_var")
-    ).with_columns(
-        # Instantaneous speed
-        (pl.col("distance") / timeinterval).alias("instantaneous_speed")
+          .otherwise(pl.col("direction_var"))
+         .alias("direction_var")
     )
-    return data.drop(["_cumcount", "_valid_count", "_cum_sin", "_cum_cos", "_n_angles"])  # return data without temporary columns
+    return data.drop(["_cumcount", "_valid_count", "_cum_sin", "_cum_cos", "_n_angles", "cum_sum_directional_change"])  # return data without temporary columns
 
 
 def compute_spots(
     data: pl.DataFrame, 
-    timeinterval: float,
+    timeinterval: Optional[float] = None,
     *, 
     enriched: bool = False, 
     **_
-) -> pl.DataFrame:
+) -> PeregrinDF:
 
     if is_empty(data):
         log(EMPTY_DATA_COMP, class_="EmptyDataError")
-        return pl.DataFrame(schema=data_columns("spots", ignore_error=True))
+        return PeregrinDF(pl.DataFrame(schema=data_columns("spots", data)))
+
+    try:
+        timeunits = data.timeunits
+        spatialunits = data.spatialunits
+        timeinterval = timeinterval if timeinterval is not None else data.timeinterval
+    except AttributeError:
+        log("Failed to retrieve timeunits and spatialunits from data.", class_="AttributeError")
+        timeunits = None
+        spatialunits = None
 
     data = ensure_polars(data).clone()
     data = assign_track_uid(data)
+
+    timeinterval = resolve_timeinterval(data, timeinterval)
 
     data = data.sort(category_columns(data) + ["time_point"])
 
@@ -208,11 +220,12 @@ def compute_spots(
         (pl.col("_dx").pow(2) + pl.col("_dy").pow(2))
          .sqrt().alias("distance"),
         pl.arctan2(pl.col("_dy"), pl.col("_dx"))
-         .alias("direction"),
+         .alias("instantaneous_direction"),
     ).drop(["_dx", "_dy"])  # temporary drop
 
-    keep = [column for column in data.columns if column in data_columns("spots", data)]
-    data = data.select(keep)
+    # Should contain these columns: ['track_id', 'time_point', 'x_coordinate', 'y_coordinate', 'track_uid', 'frame', 'distance', 'direction'] 
+    #                               + a subset of ['set', 'subset', 'group', 'subgroup', 'subsubgroup]
+
     if enriched:
         data = enrich_spots(data, timeinterval=timeinterval)
 
@@ -220,4 +233,11 @@ def compute_spots(
     # if (data["track_id"] % 1 == 0).all():
     #     data = data.with_columns(pl.col("track_id").cast(pl.Int64))
 
-    return cast_categoricals(data, "spots")
+    data = cast_categoricals(data, "spots")
+
+    return PeregrinDF(
+        data,
+        timeunits=timeunits,
+        spatialunits=spatialunits,
+        timeinterval=timeinterval,
+    )

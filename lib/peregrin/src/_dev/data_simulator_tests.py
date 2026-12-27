@@ -27,7 +27,7 @@ so every file is identical in structure -> outputs per file are identical,
 and per-set / per-subset aggregates are identical too. This makes the
 expected values easy to write down and verify.
 
-Metadata rows follow the CSV layout expected by `_read_table`:
+InputMetadata rows follow the CSV layout expected by `_read_table`:
     row 0 : header (column names)
     row 2 : units row (metadata_row_index=2)
     row 4+: data (skiprows=4)

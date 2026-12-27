@@ -44,7 +44,7 @@ def build_timelags_registry() -> MetricRegistry:
         lambda ctx: pl.col("position_pairs_contributing").sum().cast(pl.Int64),
     )
 
-    def directional_change(ctx: dict) -> dict[str, Any]:
+    def mean_directional_change(ctx: dict) -> dict[str, Any]:
         def postprocess(output: pl.DataFrame, call_context: dict) -> pl.DataFrame:
             turn_source: pl.DataFrame = call_context["turn_src"]
             if turn_source.is_empty():
@@ -66,7 +66,7 @@ def build_timelags_registry() -> MetricRegistry:
                 how="left",
             )
 
-        return {"directional_change": postprocess}
+        return {"mean_directional_change": postprocess}
 
-    registry.add("directional_change", directional_change)
+    registry.add("mean_directional_change", mean_directional_change)
     return registry

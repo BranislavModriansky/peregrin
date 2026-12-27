@@ -2,7 +2,7 @@ from math import ceil
 from typing import Literal, Optional
 
 from ..computing import calculator as calc
-from .input import PeregrinDF, Metadata
+from .input import PeregrinInputDF, InputMetadata
 import polars as pl
 import numpy as np
 import matplotlib.pyplot as plt
@@ -67,14 +67,14 @@ def assess_data_quality(
     target_categories: Literal['highest', 'all'] | list[str] = 'all',
     **kw
 ):
-    metadata = Metadata()
+    metadata = InputMetadata()
     if hasattr(data, 'metadata'):
         metadata = data.metadata
     result, data = balance_data(data, target_categories=target_categories, **kw)
 
     if not balance:
         return result
-    return result, PeregrinDF(data, metadata=metadata)
+    return result, PeregrinInputDF(data, metadata=metadata)
 
 
 def assess_track_quality(data: pl.DataFrame):

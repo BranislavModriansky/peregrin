@@ -8,11 +8,12 @@ from ...messages import (
     EMPTY_DATA_COMP, 
     log
 )
+from ...data_handling import PeregrinDF
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
 from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
-from .schemas import cast_categoricals, data_columns
+from .column_schemas import cast_categoricals, data_columns
 from ..settings import StatSettings
 from ..stats import BootstrapConfig
 
@@ -29,18 +30,26 @@ def compute_timepoints(
     **_
 ) -> pl.DataFrame:
 
-    data = ensure_polars(data).clone()
-
     column_schema = data_columns("timepoints", ignore_error=True)
 
     if is_empty(data):
         log(EMPTY_DATA_COMP, class_="EmptyDataError")
-        return pl.DataFrame(schema=column_schema)
+        return PeregrinDF(pl.DataFrame(schema=column_schema))
 
     if data["time_point"].n_unique() < 2:
         log(INSUFFICIENT_TIMEPOINTS, class_="InsufficientDataError")
-        return pl.DataFrame(schema=column_schema)
+        return PeregrinDF(pl.DataFrame(schema=column_schema))
 
+    try:
+        timeunits = data.timeunits
+        spatialunits = data.spatialunits
+        timeinterval = timeinterval if timeinterval is not None else data.timeinterval
+    except AttributeError:
+        log("Failed to retrieve timeunits and spatialunits from data.", class_="AttributeError")
+        timeunits = None
+        spatialunits = None
+
+    data = ensure_polars(data).clone()
     data = assign_track_uid(data)
     data = enrich_spots(data, timeinterval = resolve_timeinterval(data, timeinterval))
 
@@ -73,7 +82,7 @@ def compute_timepoints(
 
     if not level_frames:
         log("No level frames were generated.", class_="EmptyDataError")
-        return pl.DataFrame(schema=column_schema)
+        return PeregrinDF(pl.DataFrame(schema=column_schema))
 
     out = pl.concat(level_frames, how="diagonal_relaxed")
     out = out.with_columns(
@@ -84,4 +93,11 @@ def compute_timepoints(
         for column, dtype in out.schema.items()
         if dtype in (pl.Float32, pl.Float64)]
     )
-    return cast_categoricals(out, "timepoints")
+    out = cast_categoricals(out, "timepoints")
+
+    return PeregrinDF(
+        out,
+        timeunits=timeunits,
+        spatialunits=spatialunits,
+        timeinterval=timeinterval
+    )

@@ -55,19 +55,19 @@ def build_tracks_registry() -> MetricRegistry:
     registry.add_column("track_length", lambda ctx: pl.col("distance").sum())
     registry.add_column(
         "track_displacement",
-        lambda ctx: pl.col("cum_track_displacement").last(),
+        lambda ctx: pl.col("track_displacement").last(),
     )
     registry.add_column(
         "greatest_distance",
-        lambda ctx: pl.col("cum_greatest_distance").last(),
+        lambda ctx: pl.col("greatest_distance").last(),
     )
     registry.add_column(
         "mean_straight_line_speed",
-        lambda ctx: pl.col("cum_mean_straight_line_speed").last(),
+        lambda ctx: pl.col("mean_straight_line_speed").last(),
     )
     registry.add_column(
         "forward_progression_linearity",
-        lambda ctx: pl.col("cum_forward_progression_linearity").last(),
+        lambda ctx: pl.col("forward_progression_linearity").last(),
     )
     registry.add_derived(
         "directionality",
@@ -80,18 +80,18 @@ def build_tracks_registry() -> MetricRegistry:
         lambda data: pl.col("greatest_distance") / pl.col("track_length"),
     )
     registry.add_column(
-        "direction_mean", lambda ctx: pl.col("cum_direction_mean").last()
+        "direction", lambda ctx: pl.col("direction").last()
     )
     registry.add_column(
-        "direction_var", lambda ctx: pl.col("cum_direction_var").last()
+        "direction_var", lambda ctx: pl.col("direction_var").last()
     )
     registry.add_column(
         "mean_directional_change",
-        lambda ctx: pl.col("cum_mean_directional_change").last(),
+        lambda ctx: pl.col("mean_directional_change").last(),
     )
     registry.add_column(
         "mean_directional_change_rate",
-        lambda ctx: pl.col("cum_mean_directional_change_rate").last(),
+        lambda ctx: pl.col("mean_directional_change_rate").last(),
     )
     registry.add_column("x_location", lambda ctx: pl.col("x_coordinate").mean())
     registry.add_column("y_location", lambda ctx: pl.col("y_coordinate").mean())

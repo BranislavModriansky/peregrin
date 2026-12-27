@@ -269,7 +269,7 @@ class ColormeshMSD(_BaseMSD):
         ax.set_facecolor(background)
         dark_bg = is_dark(background)
 
-        if line:
+        if line[0]:
             self._draw_lines(ax, stats, line, main_color = main_color, dark_bg = dark_bg)
         
         if self._log:
@@ -906,7 +906,7 @@ class TurningAngles:
         # engine = calc(cat_descr=True, cat_descr_err=True, cat_infer_err=False)
         data = calc.timelags(
             data,
-            subset=['directional_change'],
+            subset=['mean_directional_change'],
             grouping_lvl=grouping_lvl,
         )
 

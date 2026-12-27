@@ -8,8 +8,8 @@ import pytest
 lib = Path(__file__).resolve().parents[1] / "lib"
 sys.path[:0] = [str(lib), str(lib / "peregrin")]
 
-from peregrin import Calculator
-from peregrin.src.data_handling.input.metadata_manager import PeregrinDF, Metadata
+from peregrin import Calculator, PeregrinDF
+from peregrin.src.data_handling.input.metadata_manager import PeregrinInputDF, InputMetadata
 
 
 @pytest.fixture
@@ -28,14 +28,14 @@ def trajectories():
 
 @pytest.fixture
 def input_with_metadata(trajectories):
-    metadata = Metadata(
+    metadata = InputMetadata(
         timeinterval=2.0,
         nframes=3,
         timeunits="s",
         spatialunits="μm",
         columns=set(trajectories.columns),
     )
-    return PeregrinDF(trajectories, metadata)
+    return PeregrinInputDF(trajectories, metadata)
 
 
 def test_spots_reads_input_metadata_and_computes_per_step_metrics(

@@ -3,12 +3,14 @@ from __future__ import annotations
 import polars as pl
 from typing import Optional
 
+from ...data_handling import PeregrinDF
+
 from ...messages import log, EMPTY_DATA_COMP
 from ...utils import ensure_polars, is_empty
 from .spots import enrich_spots
 from ..frame_utils import assign_track_uid, resolve_timeinterval
 from ..metrics import MetricRegistry, build_subset
-from .schemas import cast_categoricals, data_columns, category_columns
+from .column_schemas import cast_categoricals, data_columns, category_columns
 from ..settings import StatSettings
 from ..stats import BootstrapConfig
 
@@ -23,16 +25,23 @@ def compute_tracks(
     *,
     subset: Optional[str | list[str]],
     **_
-) -> pl.DataFrame:
+) -> PeregrinDF:
     
     if is_empty(data):
         log(EMPTY_DATA_COMP, class_="EmptyDataError")
-        return pl.DataFrame(schema=data_columns("tracks", ignore_error=True))
+        return PeregrinDF(pl.DataFrame(schema=data_columns("tracks", ignore_error=True)))
+
+    try:
+        timeunits = data.timeunits
+        spatialunits = data.spatialunits
+        timeinterval = timeinterval if timeinterval is not None else data.timeinterval
+    except AttributeError:
+        log("Failed to retrieve timeunits and spatialunits from data.", class_="AttributeError")
+        timeunits = None
+        spatialunits = None
 
     data = ensure_polars(data).clone()
-
     data = data.sort(["track_uid", "time_point"])
-
     data = enrich_spots(data, timeinterval = resolve_timeinterval(data, timeinterval))
     
     stash = data.select(category_columns(data, exclude="track_id")).unique(
@@ -63,4 +72,11 @@ def compute_tracks(
         if col in data_columns("tracks", data)]
     ).unique(maintain_order=True)
 
-    return cast_categoricals(out, "tracks")
+    out = cast_categoricals(out, "tracks")
+
+    return PeregrinDF(
+        out,
+        timeunits=timeunits,
+        spatialunits=spatialunits,
+        timeinterval=timeinterval,
+    )

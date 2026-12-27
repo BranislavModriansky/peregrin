@@ -6,6 +6,7 @@ import numpy as np
 import polars as pl
 from typing import Optional
 
+from ...data_handling import PeregrinDF
 from ...messages import (
     INSUFFICIENT_TIMEPOINTS,
     EMPTY_DATA_COMP,
@@ -15,7 +16,7 @@ from ...utils import ensure_polars, is_empty
 from ..stats import wrap_pi
 from ..frame_utils import assign_track_uid, get_grouping_lvl, resolve_timeinterval
 from ..metrics import MetricRegistry
-from .schemas import (
+from .column_schemas import (
     cast_categoricals,
     data_columns,
     drop_all_null_columns,
@@ -131,20 +132,27 @@ def compute_timelags(
     subset: Optional[list[str] | str] = None,
     grouping_lvl: Optional[str | int | list] = "highest",
     **_
-) -> pl.DataFrame:
-
-    data = ensure_polars(data).clone()
-
+) -> PeregrinDF:
     column_schema = data_columns("timelags", ignore_error=True)
 
     if is_empty(data):
         log(EMPTY_DATA_COMP, class_="EmptyDataError")
-        return pl.DataFrame(schema=column_schema)
+        return PeregrinDF(pl.DataFrame(schema=column_schema))
 
     if data["time_point"].n_unique() < 2:
         log(INSUFFICIENT_TIMEPOINTS, class_="InsufficientDataError")
-        return pl.DataFrame(schema=column_schema)
+        return PeregrinDF(pl.DataFrame(schema=column_schema))
 
+    try:
+        timeunits = data.timeunits
+        spatialunits = data.spatialunits
+        timeinterval = timeinterval if timeinterval is not None else data.timeinterval
+    except AttributeError:
+        log("Failed to retrieve timeunits and spatialunits from data.", class_="AttributeError")
+        timeunits = None
+        spatialunits = None
+
+    data = ensure_polars(data).clone()
     data = assign_track_uid(data)
 
     grouping_lvl = grouping_lvl if isinstance(grouping_lvl, list) else [grouping_lvl]
@@ -289,4 +297,10 @@ def compute_timelags(
          for column, dtype in out.schema.items()
          if dtype in (pl.Float32, pl.Float64)]
     )
-    return cast_categoricals(out, "timelags")
+    out = cast_categoricals(out, "timelags")
+    return PeregrinDF(
+        out,
+        timeunits=timeunits,
+        spatialunits=spatialunits,
+        timeinterval=timeinterval
+    )

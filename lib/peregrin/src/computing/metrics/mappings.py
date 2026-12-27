@@ -332,8 +332,8 @@ class MetricMap:
             "range": zero_2pi,
             "units": radunits
         },
-        "directional_change": {
-            "name": "Directional change",
+        "mean_directional_change": {
+            "name": "Mean directional change",
             "range": zero_2pi,
             "units": degreeunits
         },

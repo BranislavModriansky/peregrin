@@ -4,7 +4,7 @@ import polars as pl
 import numpy as np
 
 from ..messages import log
-from .frames.schemas import category_columns, CATEGORY_COLUMNS
+from .frames.column_schemas import category_columns, CATEGORY_COLUMNS
 from typing import Optional
 
 

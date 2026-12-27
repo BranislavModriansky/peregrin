@@ -3,92 +3,9 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from ...messages import log
+from ...unit_aliases import SPATIALUNITS_ALIASES, TIMEUNITS_ALIASES
 from ...utils import map_aliases
 
-
-TIMEUNITS_ALIASES = {
-    "ns": (
-        "nanoseconds",
-        "nanosecond",
-        "nanosec",
-        "nsec"
-    ),
-    "μs": (  # U+03BC
-        "microseconds",
-        "microsecond",
-        "microsec",
-        "usec",
-        "µsec",
-        "us",
-        "µs" # U+00B5
-    ),
-    "ms": (
-        "milliseconds",
-        "millisecond",
-        "millisec",
-        "msec"
-    ),
-    "s":  (
-        "seconds",
-        "second", 
-        "sec"
-    ),
-    "min": (
-        "minutes",
-        "minute",
-        "m"
-    ),
-    "h": (
-        "hours",
-        "hour",
-        "hr",
-        "H"
-    ),
-    "D": (
-        "days",
-        "day",
-        "d"
-    )
-}
-
-SPATIALUNITS_ALIASES = {
-    "pm": (
-        "picometers",
-        "picometer"
-    ),
-    "Å":  (
-        "Ångströms",
-        "Angstroms",
-        "angstroms",
-        "Ångström",
-        "Angstrom",
-        "angstrom",
-        "A"
-    ),
-    "nm": (
-        "nanometers",
-        "nanometer"
-    ),
-    "μm": (  # U+03BC
-        "micrometers",
-        "micrometer",
-        "microns",
-        "micron",
-        "µm" # U+00B5
-    ),
-    "mm": (
-        "millimeters",
-        "millimeter"
-    ),
-    "cm": (
-        "centimeters",
-        "centimeter"
-    ),
-    "m": (
-        "meters",
-        "meter"
-    )
-}
 
 UNIT_TO_SECONDS = MappingProxyType({
     "ns":  1e-9,
