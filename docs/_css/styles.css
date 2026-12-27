@@ -1,8 +1,11 @@
 :root {
     --french:   #00398A;
+    --french-alpha: rgba(0, 57, 138, 0.14);
     --tech:     #235EB0;
+    --tech-alpha: rgba(35, 94, 176, 0.2);
     --caryola:  #2676DF;
     --energy:   #2C88FF;
+    --energy-alpha: rgba(26, 125, 255, 0.12);
     --cool:     #5CA3FF;
     --steel:    #83A7E2;
     --black:    #000000;
@@ -186,9 +189,6 @@ body {
     margin: calc(var(--header-main-height) + 3.2rem) auto 0;
     /* padding: 0 2rem; */
 }
-
-/* .site-sidebar */
-
 
 
 
@@ -632,7 +632,6 @@ footer.site-footer {
     line-height: 1.1;
 }
 
-.descriptor-controls,
 .descriptor-card {
     border: 1px solid #e0e7eb;
     border-radius: 0.8rem;
@@ -640,71 +639,17 @@ footer.site-footer {
     box-shadow: 0 8px 26px rgba(32, 54, 74, 0.035);
 }
 
-.descriptor-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: center;
-    gap: 1.5rem;
-    padding: 1.3rem 1.5rem;
-    margin-bottom: 1.25rem;
-}
-
-.descriptor-control-heading {
-    display: flex;
-    align-items: center;
-    gap: 0.9rem;
-    min-width: 0;
-}
-
-.descriptor-step {
-    display: grid;
-    place-items: center;
-    width: 2.4rem;
-    height: 2.4rem;
-    border-radius: 0.55rem;
-    color: #2768b7;
-    background: #eaf3ff;
-    font-size: 0.75rem;
-    font-weight: 750;
-}
-
-.descriptor-control-heading h3,
 .descriptor-card-heading h3 {
     margin: 0;
     color: #172f46;
-    font-size: 1.05rem;
+    font-size: 1.15rem;
     letter-spacing: -0.02em;
-}
-
-.descriptor-control-heading p {
-    margin: 0.3rem 0 0;
-    color: #81909d;
-    font-size: 0.76rem;
-}
-
-.descriptor-fields {
-    display: flex;
-    gap: 1rem;
-    width: min(100%, 37rem);
-}
-
-.descriptor-field {
-    flex: 0 1 15rem;
-    min-width: 0;
-    max-width: 15rem;
-}
-
-.descriptor-field label {
-    display: block;
-    margin-bottom: 0.4rem;
-    color: #566a7c;
-    font-size: 0.7rem;
-    font-weight: 700;
 }
 
 .descriptor-dropdown {
     position: relative;
-    width: 100%;
+    width: fit-content;
+    max-width: 100%;
 }
 
 .descriptor-dropdown[data-disabled="true"] {
@@ -722,17 +667,23 @@ footer.site-footer {
     min-height: 2.7rem;
     box-sizing: border-box;
     padding: 0.55rem 2.5rem 0.55rem 0.75rem;
-    border: 1px solid #d9e3ea;
+    /* border: 1px solid #d9e3ea; */
+    border: 1px solid var(--french-alpha);
     border-radius: 0.4rem;
     color: #263d52;
-    background-color: #fbfcfd;
+    background-color: #f8fbff;
     font: inherit;
-    font-size: 0.82rem;
     line-height: 1.4;
     cursor: pointer;
     list-style: none;
     position: relative;
     user-select: none;
+    /* box-shadow: 2px 2px 10px -4px var(--energy-alpha); */
+    box-shadow: 2px 2px 9px -3px #a4b2bd39;
+}
+
+.descriptor-dropdown-trigger h3 {
+    overflow-wrap: anywhere;
 }
 
 .descriptor-dropdown-trigger::-webkit-details-marker {
@@ -844,7 +795,7 @@ footer.site-footer {
 
 .descriptor-workspace {
     display: grid;
-    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
     align-items: stretch;
     gap: 1.25rem;
 }
@@ -854,8 +805,10 @@ footer.site-footer {
 }
 
 .descriptor-card {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
-    padding: 1.5rem;
+    padding: 1.4rem 1.8rem 1.8rem 1.8rem;
 }
 
 .descriptor-card-heading {
@@ -865,8 +818,12 @@ footer.site-footer {
     gap: 1rem;
 }
 
+.descriptor-card-heading > div {
+    min-width: 0;
+}
+
 .descriptor-card-heading .descriptor-eyebrow {
-    margin-bottom: 0.4rem;
+    margin-bottom: 0.8rem;
 }
 
 .descriptor-badge {
@@ -888,16 +845,70 @@ footer.site-footer {
 }
 
 .descriptor-chart-wrap {
-    height: 360px;
-    border: 1px solid #edf1f4;
+    padding: 0.6rem;
+    position: relative;
+    width: 100%;
+    min-height: 360px;
+    aspect-ratio: 1.5 / 1;
+    box-sizing: border-box;
+    overflow: hidden;
+    /* border: 1px solid #edf1f4; */
+    border: 1px solid var(--french-alpha);
     border-radius: 0.5rem;
-    background: #fcfdfe;
+    background: #f8fbff;
+    /* box-shadow: 2px 2px 10px -4px var(--energy-alpha); */
+    box-shadow: 2px 2px 9px -3px #a4b2bd39;
 }
 
-.descriptor-chart-wrap canvas {
+.descriptor-chart-wrap svg {
     display: block;
     width: 100%;
     height: 100%;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+svg#tracks-chart:focus {
+    outline: none;
+    border: none;
+}
+
+.descriptor-chart-controls {
+    position: absolute;
+    top: 18px;
+    right: 34px;
+    z-index: 1;
+    display: flex;
+    gap: 0.2rem;
+    padding: 0.24rem;
+}
+
+.descriptor-chart-controls button {
+    min-width: 2rem;
+    height: 2rem;
+    padding: 0 0.68rem;
+    border: 1px solid transparent;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: #5f6a73;
+    font-family: 'JetBrains', monospace;
+    font-size: 0.78rem;
+    cursor: pointer;
+    /* border: 1px solid #ebedf1; */
+    /* background: #fff; */
+}
+
+.descriptor-chart-controls button:hover {
+    border-color: #e8eef2;
+    background: #ffffff;
+    color: #111d28;
+    box-shadow: 0px 0px 4px rgba(0, 0, 0, 0.04) inset;
+}
+
+.descriptor-chart-controls button:focus-visible {
+    outline: 2px solid #83b9fc;
+    outline-offset: 1px;
 }
 
 .descriptor-chart-footer,
@@ -929,7 +940,7 @@ footer.site-footer {
 
 .descriptor-legend-swatch {
     display: inline-block;
-    width: 1rem;
+    width: 1.2rem;
     height: 0.2rem;
     margin-right: 0.35rem;
     border-radius: 1rem;
@@ -942,16 +953,66 @@ footer.site-footer {
     height: 0.5rem;
     margin-right: 0.3rem;
     border: 2px solid #8294a3;
+    background: #8294a3;
     border-radius: 50%;
     vertical-align: middle;
 }
 
 .descriptor-table-wrap {
-    height: 360px;
+    flex: 1 1 0;
+    min-height: 360px;
     overflow: auto;
-    border: 1px solid #e8eef2;
+    /* border: 1px solid #e8eef2; */
+    border: 1px solid var(--french-alpha);
     border-radius: 0.5rem;
     scrollbar-color: #c7d4df #f5f8fa;
+    /* box-shadow: 2px 2px 10px -4px var(--energy-alpha); */
+    box-shadow: 2px 2px 9px -3px #a4b2bd39;
+    scrollbar-width: thin;
+}
+
+@supports selector(::-webkit-scrollbar) {
+    .descriptor-table-wrap {
+        scrollbar-color: auto;
+        scrollbar-width: auto;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-track {
+        background: #f8fbff;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-thumb {
+        border-radius: 0.5rem;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-track:vertical {
+        border-top-right-radius: 0.5rem;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-track:horizontal {
+        border-bottom-left-radius: 0.5rem;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-thumb {
+        background: #bec3c8;
+        border: 2px solid #f8fbff;
+    }
+
+    .descriptor-table-wrap::-webkit-scrollbar-corner {
+        background: #f8fbff;
+        border-bottom-right-radius: 0.5rem;
+    }
 }
 
 .descriptor-table {
@@ -975,22 +1036,30 @@ footer.site-footer {
     position: sticky;
     top: 0;
     z-index: 1;
-    background: #f5f8fa;
+    background: #f8fbff;
     color: #50667a;
     font-size: 0.68rem;
     font-weight: 700;
 }
 
-.descriptor-table td:first-child {
+.descriptor-table .is-number {
+    white-space: pre;
+}
+
+.descriptor-table td.is-pinned {
     position: sticky;
     left: 0;
     z-index: 1;
     background: var(--white);
 }
 
-.descriptor-table th:first-child {
+.descriptor-table th.is-pinned {
     left: 0;
     z-index: 2;
+}
+
+.descriptor-table .is-pinned {
+    box-shadow: inset -1px 0 #e7edf1;
 }
 
 .descriptor-table td.is-selected {
@@ -1008,9 +1077,6 @@ footer.site-footer {
         grid-template-columns: 1fr;
     }
 
-    .descriptor-controls {
-        align-items: flex-start;
-    }
 }
 
 @media (max-width: 650px) {
@@ -1043,43 +1109,11 @@ footer.site-footer {
         display: none;
     }
 
-    .descriptor-fields {
-        flex-direction: column;
-    }
-
-    .descriptor-controls {
-        grid-template-columns: 1fr;
-        gap: 1.2rem;
-    }
-
-    .descriptor-control-heading {
-        display: grid;
-        grid-template-columns: 2.4rem minmax(0, 1fr);
-        align-items: center;
-        column-gap: 0.9rem;
-        row-gap: 0.55rem;
-    }
-
-    .descriptor-step {
-        grid-column: 1;
-        grid-row: 1 / span 2;
-        align-self: start;
-    }
-
-    .descriptor-field {
-        width: 100%;
-        max-width: none;
-    }
-
-    .descriptor-fields {
-        gap: 0.75rem;
-    }
-
     .descriptor-card {
         padding: 1rem;
     }
 
     .descriptor-chart-wrap {
-        height: 300px;
+        min-height: 300px;
     }
 }

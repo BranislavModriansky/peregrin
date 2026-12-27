@@ -28,7 +28,7 @@
     <main class="descriptor-main">
       <div class="descriptor-intro">
         <div>
-          <p class="descriptor-eyebrow">Peregrin / Interactive reference</p>
+          <p class="descriptor-eyebrow">Peregrin's Interactive reference</p>
           <h2>Track <span>descriptors</span></h2>
           <p class="descriptor-lede">
             Explore Peregrin's track descriptors and the mathematics behind them.
@@ -36,52 +36,9 @@
         </div>
         <div class="descriptor-intro-note">
           <span class="descriptor-note-icon" aria-hidden="true">&#8599;</span>
-          <p><strong>Explore</strong><br />Select a dataframe to see the corresponding track descriptors. Choose the desired one. View its visual representation together with a detailed explanation.</p>
+          <p><strong>Explore</strong><br/>Select a data frame to see the corresponding track descriptors. Choose the desired one. View its visual representation together with a detailed explanation.</p>
         </div>
       </div>
-
-      <section class="descriptor-controls" aria-label="Explorer controls">
-        <div class="descriptor-control-heading">
-          <span class="descriptor-step">1</span>
-          <div>
-            <h3 id="dataframe-label">Select a dataframe:</h3>
-          </div>
-          <div class="descriptor-field">
-            <details class="descriptor-dropdown" id="dataframe-select" data-value="spots" data-disabled="true">
-              <summary
-                class="descriptor-dropdown-trigger"
-                aria-labelledby="dataframe-label dataframe-current"
-                aria-haspopup="listbox"
-                aria-controls="dataframe-options"
-                aria-expanded="false"
-                aria-disabled="true"
-                tabindex="-1"
-              ><span id="dataframe-current" data-dropdown-value>Spots</span></summary>
-              <ul class="descriptor-dropdown-menu" id="dataframe-options" role="listbox" aria-labelledby="dataframe-label"></ul>
-            </details>
-          </div>
-        </div>
-        <div class="descriptor-control-heading">
-          <span class="descriptor-step">2</span>
-          <div>
-            <h3 id="metric-label">Choose a descriptor:</h3>
-          </div>
-          <div class="descriptor-field">
-            <details class="descriptor-dropdown" id="metric-select" data-value="" data-disabled="true">
-              <summary
-                class="descriptor-dropdown-trigger"
-                aria-labelledby="metric-label metric-current"
-                aria-haspopup="listbox"
-                aria-controls="metric-options"
-                aria-expanded="false"
-                aria-disabled="true"
-                tabindex="-1"
-              ><span id="metric-current" data-dropdown-value>Loading metrics...</span></summary>
-              <ul class="descriptor-dropdown-menu" id="metric-options" role="listbox" aria-labelledby="metric-label"></ul>
-            </details>
-          </div>
-        </div>
-      </section>
 
       <p class="descriptor-status" id="explorer-status" role="status" aria-live="polite">
         Loading example data...
@@ -91,37 +48,26 @@
       </noscript>
 
       <div class="descriptor-workspace" id="explorer-workspace" hidden>
-        <section class="descriptor-card descriptor-chart-card" aria-labelledby="chart-title">
-          <div class="descriptor-card-heading">
-            <div>
-              <p class="descriptor-eyebrow">The trajectories</p>
-              <h3 id="chart-title">Tracks in space</h3>
-            </div>
-            <span class="descriptor-badge" id="track-count"></span>
-          </div>
-          <p class="descriptor-card-description" id="chart-description"></p>
-          <div class="descriptor-chart-wrap">
-            <canvas id="tracks-chart" role="img" aria-describedby="chart-description">
-              Your browser does not support canvas.
-            </canvas>
-          </div>
-          <div class="descriptor-chart-footer">
-            <div class="descriptor-legend" id="track-legend" aria-label="Track legend"></div>
-            <p><span class="descriptor-start-symbol" aria-hidden="true"></span> Start position</p>
-          </div>
-        </section>
-
         <section class="descriptor-card descriptor-data-card" aria-labelledby="table-title">
           <div class="descriptor-card-heading">
             <div>
-              <p class="descriptor-eyebrow">The data</p>
-              <h3 id="table-title">Spots dataframe</h3>
+              <p class="descriptor-eyebrow" id="dataframe-label"> Data frame </p>
+              <details class="descriptor-dropdown" id="dataframe-select" data-value="spots" data-disabled="true">
+                <summary
+                  class="descriptor-dropdown-trigger"
+                  aria-labelledby="dataframe-label table-title"
+                  aria-haspopup="listbox"
+                  aria-controls="dataframe-options"
+                  aria-expanded="false"
+                  aria-disabled="true"
+                  tabindex="-1"
+                ><h3 id="table-title" data-dropdown-value>Spots</h3></summary>
+                <ul class="descriptor-dropdown-menu" id="dataframe-options" role="listbox" aria-labelledby="dataframe-label"></ul>
+              </details>
             </div>
-            <span class="descriptor-badge" id="row-count"></span>
+            <!-- <span class="descriptor-badge" id="row-count"></span> -->
           </div>
-          <p class="descriptor-card-description" id="table-description">
-            All rows are shown. The selected metric is highlighted.
-          </p>
+          <br/>
           <div class="descriptor-table-wrap" tabindex="0" role="region" aria-label="Dataframe table, scroll to view more">
             <table class="descriptor-table" id="dataframe-table" aria-describedby="table-description">
               <thead></thead>
@@ -129,8 +75,45 @@
             </table>
           </div>
           <div class="descriptor-table-footer">
-            <span>Scroll to explore the full dataframe</span>
-            <span>Values rounded for display</span>
+            <span><i> Scroll to view the full data frame </i></span>
+            <span><i> Values rounded for display </i></span>
+          </div>
+        </section>
+
+        <section class="descriptor-card descriptor-chart-card" aria-labelledby="chart-title">
+          <div class="descriptor-card-heading">
+            <div>
+              <p class="descriptor-eyebrow" id="metric-label">Descriptor representation</p>
+              <details class="descriptor-dropdown" id="metric-select" data-value="" data-disabled="true">
+                <summary
+                  class="descriptor-dropdown-trigger"
+                  aria-labelledby="metric-label chart-title"
+                  aria-haspopup="listbox"
+                  aria-controls="metric-options"
+                  aria-expanded="false"
+                  aria-disabled="true"
+                  tabindex="-1"
+                ><h3 id="chart-title" data-dropdown-value>Loading metrics...</h3></summary>
+                <ul class="descriptor-dropdown-menu" id="metric-options" role="listbox" aria-labelledby="metric-label"></ul>
+              </details>
+            </div>
+            <!-- <span class="descriptor-badge" id="track-count"></span> -->
+          </div>
+          <!-- <p class="descriptor-card-description" id="chart-description"></p> -->
+          <br/>
+          <div class="descriptor-chart-wrap">
+            <svg id="tracks-chart" role="img" tabindex="0" aria-describedby="chart-description">
+              Your browser does not support SVG.
+            </svg>
+            <div class="descriptor-chart-controls" role="group" aria-label="Chart navigation">
+              <button id="chart-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              <button id="chart-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">&minus;</button>
+              <button id="chart-zoom-reset" type="button" aria-label="Reset chart view" title="Reset view">Reset zoom</button>
+            </div>
+          </div>
+          <div class="descriptor-chart-footer">
+            <div class="descriptor-legend" id="track-legend" aria-label="Track legend"></div>
+            <p><span class="descriptor-start-symbol" aria-hidden="true"></span> End position </p>
           </div>
         </section>
       </div>
