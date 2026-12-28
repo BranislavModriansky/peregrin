@@ -9,7 +9,7 @@
     />
     <title>Track descriptors | Peregrin</title>
     <link rel="stylesheet" href="./_css/styles.css" />
-    <script src="./_js/migration-descriptors.js" defer></script>
+    <script type="module" src="./_js/track-descriptors/track_descriptors.js"></script>
   </head>
 
   <body class="descriptor-page">
@@ -69,14 +69,14 @@
           </div>
           <br/>
           <div class="descriptor-table-wrap" tabindex="0" role="region" aria-label="Dataframe table, scroll to view more">
-            <table class="descriptor-table" id="dataframe-table" aria-describedby="table-description">
+            <table class="descriptor-table" id="dataframe-table" aria-describedby="descriptor-interaction-hint">
               <thead></thead>
               <tbody></tbody>
             </table>
           </div>
           <div class="descriptor-table-footer">
-            <span><i> Scroll to view the full data frame </i></span>
-            <span><i> Values rounded for display </i></span>
+            <span><code>TIP: hover over the values! </code></span>
+            <span><code><i> Values are rounded for display. </i></code></span>
           </div>
         </section>
 
@@ -102,7 +102,7 @@
           <!-- <p class="descriptor-card-description" id="chart-description"></p> -->
           <br/>
           <div class="descriptor-chart-wrap">
-            <svg id="tracks-chart" role="img" tabindex="0" aria-describedby="chart-description">
+            <svg id="tracks-chart" role="img" tabindex="0" aria-describedby="descriptor-interaction-hint descriptor-current-selection">
               Your browser does not support SVG.
             </svg>
             <div class="descriptor-chart-controls" role="group" aria-label="Chart navigation">
@@ -113,10 +113,16 @@
           </div>
           <div class="descriptor-chart-footer">
             <div class="descriptor-legend" id="track-legend" aria-label="Track legend"></div>
-            <p><span class="descriptor-start-symbol" aria-hidden="true"></span> End position </p>
+            <p><span class="descriptor-start-symbol" aria-hidden="true"></span><code> End position </code></p>
           </div>
         </section>
       </div>
+      <section class="descriptor-explanation" id="descriptor-explanation" aria-label="Metric explanation" hidden>
+        <div id="descriptor-content"></div>
+        <p id="descriptor-unavailable" hidden>Visualization and explanation for this metric are not available yet.</p>
+        <p id="descriptor-interaction-hint"></p>
+        <p id="descriptor-current-selection" aria-live="polite"></p>
+      </section>
     </main>
 
     <footer class="site-footer">

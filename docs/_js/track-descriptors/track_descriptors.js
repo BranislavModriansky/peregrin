@@ -1,3 +1,5 @@
+import { makeSvgElement } from "./track_svg.js";
+
 document.addEventListener("DOMContentLoaded", () => {
   const dataframeSelect = document.querySelector("#dataframe-select");
   const metricSelect = document.querySelector("#metric-select");
@@ -9,7 +11,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const resetZoomButton = document.querySelector("#chart-zoom-reset");
   const table = document.querySelector("#dataframe-table");
   const legend = document.querySelector("#track-legend");
-  const svgNamespace = "http://www.w3.org/2000/svg";
+  const explanation = document.querySelector("#descriptor-explanation");
+  const descriptorContent = document.querySelector("#descriptor-content");
+  const interactionHint = document.querySelector("#descriptor-interaction-hint");
+  const currentSelection = document.querySelector("#descriptor-current-selection");
 
   const dataframeNames = ["spots", "tracks", "timepoints", "timelags"];
   const identifiers = new Set([
@@ -17,8 +22,36 @@ document.addEventListener("DOMContentLoaded", () => {
     "frame_lag", "time_lag", "grouping_lvl",
   ]);
   const colors = ["#2768b7", "#d27a34", "#15917e", "#8c68ad"];
+  // Descriptor modules export selectionType, description, formatSelection, and drawOverlay.
+  const metricLoaders = {
+    spots: {
+      distance: () => import("./distance.js"),
+      instantaneous_direction: () => import("./instantaneous_direction.js"),
+    },
+    tracks: {
+      track_length: () => import("./track_length.js"),
+      track_displacement: () => import("./track_displacement.js"),
+      greatest_distance: () => import("./greatest_distance.js"),
+      x_location: () => import("./x_location.js"),
+      y_location: () => import("./y_location.js"),
+      track_start_frame: () => import("./track_start_frame.js"),
+      track_end_frame: () => import("./track_end_frame.js"),
+      track_points: () => import("./track_points.js"),
+      directionality: () => import("./directionality.js"),
+      straightness: () => import("./straightness.js"),
+      speed_min: () => import("./speed_min.js"),
+      speed_max: () => import("./speed_max.js"),
+      speed_mean: () => import("./speed_mean.js"),
+      speed_sd: () => import("./speed_sd.js"),
+      speed_median: () => import("./speed_median.js"),
+    },
+  };
   let datasets;
   let tracks = [];
+  let activeMetric = null;
+  let metricRequest = 0;
+  let chartNeedsReset = false;
+  let selectedSpotRowIndex = null;
   let chartView = null;
   let chartDefaultView = null;
   let chartWorldBounds = null;
@@ -208,19 +241,26 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function makeTracks(spots) {
-    const columns = ["track_uid", "frame", "x_coordinate", "y_coordinate"]
+    const columns = ["track_uid", "frame", "x_coordinate", "y_coordinate", "distance"]
       .map((name) => spots.headers.indexOf(name));
     if (columns.some((index) => index === -1)) {
       throw new Error("spots.csv is missing columns needed to draw the tracks.");
     }
     const grouped = new Map();
     spots.rows.forEach((row) => {
-      const [id, frame, x, y] = columns.map((index) => row[index]);
+      const [id, frame, x, y, distance] = columns.map((index) => row[index]);
       if ([id, frame, x, y].some((value) => value.trim() === "" || !Number.isFinite(Number(value)))) {
         throw new Error("spots.csv contains an invalid track position.");
       }
+      if (distance.trim() && distance.trim().toLowerCase() !== "nan"
+        && (!Number.isFinite(Number(distance)) || Number(distance) < 0)) {
+        throw new Error("spots.csv contains an invalid step distance.");
+      }
       if (!grouped.has(id)) grouped.set(id, []);
-      grouped.get(id).push({ frame: Number(frame), x: Number(x), y: Number(y) });
+      grouped.get(id).push({
+        frame: Number(frame), x: Number(x), y: Number(y),
+        distance: distance.trim() && distance.trim().toLowerCase() !== "nan" ? Number(distance) : null,
+      });
     });
     return Array.from(grouped, ([id, points]) => ({
       id,
@@ -252,8 +292,97 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function isSpotMetric() {
+    return activeMetric?.selectionType === "spot";
+  }
+
+  function spotSelection(rowIndex) {
+    if (!isSpotMetric() || rowIndex === null) return null;
+    const data = datasets.spots;
+    const row = data.rows[rowIndex];
+    if (!row) return null;
+    const id = row[data.headers.indexOf("track_uid")];
+    const frame = row[data.headers.indexOf("frame")];
+    const track = tracksForCurrentView().find((item) => item.id === id);
+    if (!track || !frame.trim()) return null;
+    const pointIndex = track.points.findIndex((point) => point.frame === Number(frame));
+    if (pointIndex < 0) return null;
+    const value = row[data.headers.indexOf(metricSelect.dataset.value)];
+    return {
+      track,
+      point: track.points[pointIndex],
+      previous: pointIndex > 0 ? track.points[pointIndex - 1] : null,
+      value: value.trim() && Number.isFinite(Number(value)) ? value : null,
+    };
+  }
+
+  function defaultSpotRow() {
+    if (!isSpotMetric()) return null;
+    const rows = datasets.spots.rows;
+    const validIndex = rows.findIndex((_, index) => {
+      const selection = spotSelection(index);
+      return selection && selection.previous && selection.value !== null;
+    });
+    if (validIndex !== -1) return validIndex;
+    const firstIndex = rows.findIndex((_, index) => spotSelection(index));
+    return firstIndex === -1 ? null : firstIndex;
+  }
+
+  function trackMetricSelection(visibleTracks = tracksForCurrentView()) {
+    const metric = metricSelect.dataset.value;
+    if (activeMetric?.selectionType !== "track") return null;
+    const track = visibleTracks.find((item) => item.id === "3");
+    const data = datasets.tracks;
+    const row = track && data.rows.find((item) => item[data.headers.indexOf("track_uid")] === track.id);
+    if (!row) return null;
+    const value = row[data.headers.indexOf(metric)];
+    return { track, value: value.trim() && Number.isFinite(Number(value)) ? value : null };
+  }
+
+  function updateExplanation() {
+    const name = dataframeSelect.dataset.value;
+    const metric = metricSelect.dataset.value;
+    descriptorContent.dataset.dataframe = name;
+    descriptorContent.dataset.metric = metric;
+    descriptorContent.innerHTML = activeMetric ? activeMetric.description : "";
+    document.querySelector("#descriptor-unavailable").hidden = Boolean(activeMetric);
+    updateCurrentSelection();
+    explanation.hidden = false;
+  }
+
+  function updateCurrentSelection() {
+    const selection = spotSelection(selectedSpotRowIndex);
+    if (isSpotMetric()) {
+      interactionHint.textContent = "Hover or select a track 3 row to explore its step. Focus a row and use the up and down arrow keys to move between positions.";
+      if (!selection) {
+        currentSelection.textContent = "No matching track 3 position is available.";
+        return;
+      }
+      const prefix = `Track ${selection.track.id}, frame ${selection.point.frame}: `;
+      if (!selection.previous || selection.value === null) {
+        currentSelection.textContent = `${prefix}${selection.previous ? "no value is available" : "no previous position"}.`;
+        return;
+      }
+      interactionHint.textContent += " The hollow marker is the previous position; the filled marker is the current position.";
+      currentSelection.textContent = prefix + activeMetric.formatSelection(selection, formatValue);
+      return;
+    }
+    const trackSelection = trackMetricSelection();
+    const isTrackMetric = activeMetric?.selectionType === "track";
+    const issue = trackSelection && trackSelection.value !== null && activeMetric.getIssue
+      ? activeMetric.getIssue(trackSelection)
+      : null;
+    interactionHint.textContent = trackSelection && trackSelection.value !== null
+      ? (issue || activeMetric.interactionHint || "The orange highlight represents track 3.")
+      : "";
+    currentSelection.textContent = trackSelection
+      ? `Track ${trackSelection.track.id}: ${trackSelection.value === null ? `${metricSelect.dataset.value.replace(/_/g, " ")} is not available.` : activeMetric.formatSelection(trackSelection, formatValue)}`
+      : (isTrackMetric ? "No matching track 3 row is available." : "");
+  }
+
   function renderTable(data, metric) {
     const pinnedIndex = data.headers.indexOf("track_uid");
+    const trackSelection = trackMetricSelection();
     const columnIndexes = data.headers.map((_, index) => index);
     if (pinnedIndex !== -1) {
       columnIndexes.splice(pinnedIndex, 1);
@@ -281,6 +410,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const fragment = document.createDocumentFragment();
     data.rows.forEach((row, rowIndex) => {
       const tableRow = document.createElement("tr");
+      if (isSpotMetric() && spotSelection(rowIndex)) {
+        tableRow.dataset.spotRow = String(rowIndex);
+        tableRow.tabIndex = rowIndex === selectedSpotRowIndex ? 0 : -1;
+        tableRow.classList.toggle("is-current", rowIndex === selectedSpotRowIndex);
+      } else if (trackSelection && row[pinnedIndex] === trackSelection.track.id) {
+        tableRow.classList.add("is-current");
+      }
       columnIndexes.forEach((index) => {
         const value = row[index];
         const formatted = formattedRows[rowIndex][index];
@@ -304,14 +440,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const selectedHeader = table.tHead.querySelector(".is-selected");
     revealSelectedHeader(selectedHeader);
     document.fonts.ready.then(() => revealSelectedHeader(selectedHeader));
-  }
-
-  function makeSvgElement(name, attributes = {}) {
-    const element = document.createElementNS(svgNamespace, name);
-    Object.entries(attributes).forEach(([attribute, value]) => {
-      element.setAttribute(attribute, String(value));
-    });
-    return element;
   }
 
   function formatCoordinate(value) {
@@ -340,6 +468,16 @@ document.addEventListener("DOMContentLoaded", () => {
       centerY: clampCenter(view.centerY, chartWorldBounds.minY, chartWorldBounds.maxY, halfHeight),
       scale,
     };
+  }
+
+  function drawMetricOverlay(layer, visibleTracks, xAt, yAt) {
+    if (!activeMetric) return;
+    const selection = isSpotMetric()
+      ? spotSelection(selectedSpotRowIndex)
+      : trackMetricSelection(visibleTracks);
+    if (!selection || selection.value === null || (isSpotMetric() && !selection.previous)
+      || (activeMetric.getIssue && activeMetric.getIssue(selection))) return;
+    layer.appendChild(activeMetric.drawOverlay(selection, xAt, yAt, chartPlot));
   }
 
   function renderChart(visibleTracks, resetView = false) {
@@ -468,6 +606,7 @@ document.addEventListener("DOMContentLoaded", () => {
         fill: track.color,
       }));
     });
+    drawMetricOverlay(trackLayer, visibleTracks, xAt, yAt);
 
     const labels = makeSvgElement("g", {
       fill: "#718191",
@@ -621,6 +760,102 @@ document.addEventListener("DOMContentLoaded", () => {
     renderChart(tracksForCurrentView());
   });
 
+  function revealSpotRow(row, alignTop = false) {
+    const scroller = table.parentElement;
+    const bounds = scroller.getBoundingClientRect();
+    const headerHeight = table.tHead.getBoundingClientRect().height;
+    const rowBounds = row.getBoundingClientRect();
+    const top = bounds.top + scroller.clientTop + headerHeight;
+    const bottom = bounds.top + scroller.clientTop + scroller.clientHeight;
+    if (alignTop) {
+      scroller.scrollTop += rowBounds.top - top - rowBounds.height;
+    } else if (rowBounds.top < top) {
+      scroller.scrollTop -= top - rowBounds.top;
+    } else if (rowBounds.bottom > bottom) {
+      scroller.scrollTop += rowBounds.bottom - bottom;
+    }
+  }
+
+  function selectSpotRow(row) {
+    if (!row || !isSpotMetric()) return;
+    const rowIndex = Number(row.dataset.spotRow);
+    if (rowIndex === selectedSpotRowIndex || !spotSelection(rowIndex)) return;
+    const previous = table.tBodies[0].querySelector("tr.is-current");
+    if (previous) {
+      previous.classList.remove("is-current");
+      previous.tabIndex = -1;
+    }
+    selectedSpotRowIndex = rowIndex;
+    row.classList.add("is-current");
+    row.tabIndex = 0;
+    updateCurrentSelection();
+    renderChart(tracksForCurrentView());
+  }
+
+  function spotRowFromEvent(event) {
+    return event.target.closest("tr[data-spot-row]");
+  }
+
+  table.tBodies[0].addEventListener("pointerover", (event) => selectSpotRow(spotRowFromEvent(event)));
+  table.tBodies[0].addEventListener("click", (event) => selectSpotRow(spotRowFromEvent(event)));
+  table.tBodies[0].addEventListener("focusin", (event) => selectSpotRow(spotRowFromEvent(event)));
+  table.tBodies[0].addEventListener("keydown", (event) => {
+    const row = spotRowFromEvent(event);
+    if (!row || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+    event.preventDefault();
+    const rows = Array.from(table.tBodies[0].querySelectorAll("tr[data-spot-row]"));
+    const index = rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1);
+    const next = rows[Math.max(0, Math.min(index, rows.length - 1))];
+    next.focus({ preventScroll: true });
+    revealSpotRow(next);
+  });
+
+  async function updateMetric() {
+    const request = ++metricRequest;
+    const name = dataframeSelect.dataset.value;
+    const metric = metricSelect.dataset.value;
+    const loaders = metricLoaders[name];
+    const loader = loaders && Object.hasOwn(loaders, metric) ? loaders[metric] : null;
+    activeMetric = null;
+    descriptorContent.replaceChildren();
+    document.querySelector("#descriptor-unavailable").hidden = true;
+    interactionHint.textContent = loader ? "Loading metric..." : "";
+    currentSelection.textContent = "";
+    explanation.hidden = false;
+    if (chartNeedsReset) document.querySelector(".descriptor-table-wrap").scrollTo(0, 0);
+    renderTable(datasets[name], metric);
+    renderChart(tracksForCurrentView(), chartNeedsReset);
+
+    let loadedMetric = null;
+    try {
+      if (loader) {
+        loadedMetric = (await loader()).default;
+        if (!loadedMetric || !["spot", "track"].includes(loadedMetric.selectionType)
+          || typeof loadedMetric.description !== "string"
+          || typeof loadedMetric.formatSelection !== "function"
+          || typeof loadedMetric.drawOverlay !== "function") {
+          throw new Error("The descriptor module is invalid.");
+        }
+      }
+    } catch (error) {
+      if (request !== metricRequest) return;
+      throw new Error(`Could not load the ${metric} visualization: ${error.message}`);
+    }
+    if (request !== metricRequest) return;
+    activeMetric = loadedMetric;
+    if (chartNeedsReset) {
+      selectedSpotRowIndex = defaultSpotRow();
+    } else if (isSpotMetric() && selectedSpotRowIndex === null) {
+      selectedSpotRowIndex = defaultSpotRow();
+    }
+    renderTable(datasets[name], metric);
+    const selectedRow = table.tBodies[0].querySelector("tr.is-current");
+    if (selectedRow) revealSpotRow(selectedRow, chartNeedsReset && isSpotMetric());
+    updateExplanation();
+    renderChart(tracksForCurrentView());
+    chartNeedsReset = false;
+  }
+
   function renderView() {
     const name = dataframeSelect.dataset.value;
     const data = datasets[name];
@@ -635,17 +870,14 @@ document.addEventListener("DOMContentLoaded", () => {
       })),
       metrics.includes(previousMetric) ? previousMetric : metrics[0],
     );
+    selectedSpotRowIndex = null;
+    chartNeedsReset = true;
 
     const visibleTracks = name === "spots" || name === "tracks"
       ? tracks.filter((track) => track.id === "3")
       : tracks;
     if (!visibleTracks.length) throw new Error("No tracks are available for this view.");
 
-    // document.querySelector("#row-count").textContent = `${data.rows.length} rows`;
-    // document.querySelector("#track-count").textContent = `${visibleTracks.length} ${visibleTracks.length === 1 ? "track" : "tracks"}`;
-    // document.querySelector("#chart-description").textContent = name === "spots" || name === "tracks"
-    //   ? `Showing track 3 from the data frame.`
-    //   : `Showing all tracks from the data frame.`;
     legend.replaceChildren(...visibleTracks.map((track) => {
       const item = document.createElement("span");
       const swatch = document.createElement("span");
@@ -654,17 +886,16 @@ document.addEventListener("DOMContentLoaded", () => {
       item.append(swatch, `Track ${track.id}`);
       return item;
     }));
-    document.querySelector(".descriptor-table-wrap").scrollTo(0, 0);
-    renderTable(data, metricSelect.dataset.value);
-    renderChart(visibleTracks, true);
+    return updateMetric();
   }
 
   function showError(error) {
     console.error(error);
-    status.textContent = `Unable to load the explorer: ${error.message} Check the CSV files and serve this page over HTTP.`;
+    status.textContent = `Unable to load the explorer: ${error.message} Check that the explorer files are available and serve this page over HTTP.`;
     status.classList.add("descriptor-error");
     status.hidden = false;
     workspace.hidden = true;
+    explanation.hidden = true;
     setDropdownEnabled(dataframeSelect, false);
     setDropdownEnabled(metricSelect, false);
   }
@@ -682,12 +913,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   dataframeSelect.addEventListener("change", () => {
     try {
-      renderView();
+      renderView().catch(showError);
     } catch (error) {
       showError(error);
     }
   });
-  metricSelect.addEventListener("change", () => renderTable(datasets[dataframeSelect.dataset.value], metricSelect.dataset.value));
+  metricSelect.addEventListener("change", () => {
+    updateMetric().catch(showError);
+  });
   window.addEventListener("resize", () => {
     document.querySelectorAll(".descriptor-dropdown[open]").forEach(positionDropdownMenu);
     if (!workspace.hidden) {
@@ -697,12 +930,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   Promise.all(dataframeNames.map(loadDataframe))
-    .then((loaded) => {
+    .then(async (loaded) => {
       datasets = Object.fromEntries(dataframeNames.map((name, index) => [name, loaded[index]]));
       tracks = makeTracks(datasets.spots);
       if (!chartSvg) throw new Error("Your browser does not support SVG.");
       workspace.hidden = false;
-      renderView();
+      await renderView();
       setDropdownEnabled(dataframeSelect, true);
       setDropdownEnabled(metricSelect, true);
       status.hidden = true;
