@@ -128,6 +128,9 @@ class ReconstructTracks:
             The size of the smoothing window applied to the tracks, by default None. Must be a positive integer larger than 1. 
             The smoothing window is used to average the positions of the tracks over the given number 
             (`smoothing_window`) of frames.
+
+        dotted : bool, optional
+            Whether to show a dot at every spot along each track, by default False.
         
         Returns
         -------
@@ -138,6 +141,8 @@ class ReconstructTracks:
         self.align_start = align_start
         self.kw = map_aliases(kw, self.ALIASES)
         self.show_heads = self.kw.get('show_heads', True)
+
+        self._dotted = kw.get('dotted', False)
 
         if is_empty(data):
             return GraphFormatter(self)
@@ -290,6 +295,11 @@ class ReconstructTracks:
             )
             artists.append(heads)
 
+        dots = None
+        if self._dotted:
+            dots = self._point_markers(ax, spot_xy, point_transform, starts, zorder=12)
+            artists.append(dots)
+
         labels = self._annotate(ax, spot_xy[head_idx], point_transform)
         artists.extend(labels)
 
@@ -298,6 +308,10 @@ class ReconstructTracks:
             lc.reveal(int(seg_count[i]))
             idx = starts + np.minimum(reveal[i], last)
             xy = spot_xy[idx]
+            if dots is not None:
+                visible = np.flatnonzero(self._local <= reveal[i])
+                dots.set_offsets(spot_xy[visible])
+                dots.set_facecolors(self._colors[visible])
             if heads is not None:
                 heads.set_offsets(xy)
             if labels:
@@ -647,17 +661,20 @@ class ReconstructTracks:
     # ---- static drawing uses the cached geometry ---------------------------
     def _build_tracks(self, ax):
         """Plot all track segments as one gid-tagged LineCollection."""
-        if not self._segments.size:
-            return
-        segments, transform = self._projected(ax, self._segments)
-        lc = LineCollection(
-            segments,
-            colors=self._seg_colors[:1] if self._uniform else self._seg_colors,
-            linewidths=self.kw.get('lw', 1),
-            transform=transform,
-        )
-        lc.set_gid('pg:tracks')
-        ax.add_collection(lc, autolim=False)
+        if self._segments.size:
+            segments, transform = self._projected(ax, self._segments)
+            lc = LineCollection(
+                segments,
+                colors=self._seg_colors[:1] if self._uniform else self._seg_colors,
+                linewidths=self.kw.get('lw', 1),
+                transform=transform,
+            )
+            lc.set_gid('pg:tracks')
+            ax.add_collection(lc, autolim=False)
+
+        if self._dotted and self._px.size:
+            points, transform = self._projected(ax, np.column_stack((self._px, self._py)))
+            self._point_markers(ax, points, transform, slice(None), zorder=11)
 
     def _projected(self, ax: plt.Axes, points: np.ndarray):
         """
@@ -684,6 +701,18 @@ class ReconstructTracks:
             zorder=zorder,
         )
 
+    def _point_markers(self, ax: plt.Axes, xy: np.ndarray, transform, indices, *, zorder: float):
+        """One dot per spot at `xy` (already in `transform` coordinates)."""
+        return ax.scatter(
+            xy[indices, 0], xy[indices, 1],
+            marker='o',
+            s=self.kw.get('dot_size', 5),
+            facecolors=self._colors[indices],
+            edgecolors='none',
+            transform=transform,
+            zorder=zorder,
+        )
+
     def _annotation_labels(self, data: pl.DataFrame) -> Optional[list[str]]:
         """One label per track (selected columns stacked as lines), computed once per reconstruction."""
         annotate = self.kw.get('annotate', None)
@@ -691,18 +720,19 @@ class ReconstructTracks:
             return None
         if isinstance(annotate, str):
             annotate = [annotate]
-        unknown = [ann for ann in annotate if ann not in calc.DEFAULT_CATEGORIES]
+        categories = [col for col in calc.category_columns(data, inverse=True) if col in annotate]
+        unknown = [ann for ann in annotate if ann not in categories]
         if unknown:
             log(f"<annotate={unknown}> was not found. For annotation, only select any of [{', '.join(calc.DEFAULT_CATEGORIES)}].",
                 class_='ValueWarning')
         # DEFAULT_CATEGORIES order, first column on the bottom line (nearest to the head)
-        cols = [ann for ann in calc.DEFAULT_CATEGORIES if ann in annotate and ann in data.columns][::-1]
-        if not cols:
+        # cols = [ann for ann in calc.DEFAULT_CATEGORIES if ann in annotate and ann in data.columns][::-1]
+        if not categories:
             return None
         # data is sorted by track, so the row at each track start carries that track's labels
         return (
-            data.select(cols).gather(self._track_starts)
-            .select(pl.concat_str([pl.col(c).cast(pl.Utf8).fill_null('') for c in cols], separator='\n'))
+            data.select(categories).gather(self._track_starts)
+            .select(pl.concat_str([pl.col(c).cast(pl.Utf8).fill_null('') for c in categories], separator='\n'))
             .to_series().to_list()
         )
 
@@ -719,10 +749,11 @@ class ReconstructTracks:
                 xycoords=transform,
                 xytext=(offset, offset),
                 textcoords='offset points',
+                # annotation_clip=False,
                 va='bottom',
                 fontsize=fontsize,
                 color=c,
-                clip_on=True,
+                clip_on=False,  # ensure annotation is not clipped by axes boundaries TODO: make this setting configurable (input parameter kw)
                 zorder=14,
             )
             for (x, y), c, label in zip(xy, self._head_colors, self._labels)

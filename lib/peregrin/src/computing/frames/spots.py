@@ -7,6 +7,7 @@ from ...data_handling import PeregrinDF
 from ...messages import log, EMPTY_DATA_COMP
 from ...utils import is_empty, ensure_polars
 from ..frame_utils import assign_track_uid, resolve_timeinterval
+from ..stats.smooth import corrected_rolling_mean
 from .column_schemas import cast_categoricals, data_columns, category_columns
 
 import polars as pl
@@ -168,6 +169,7 @@ def compute_spots(
     timeinterval: Optional[float] = None,
     *, 
     enriched: bool = False, 
+    smoothing_window: Optional[int] = None,
     **_
 ) -> PeregrinDF:
 
@@ -208,6 +210,18 @@ def compute_spots(
             "This could mean that there are time_point multiplicates within tracks.",
             f"Max frames per time point: {max_frames_per_time}.",
             class_="TimePointError")
+
+    if smoothing_window is not None:
+        x, y = corrected_rolling_mean(
+            data["x_coordinate"].to_numpy(),
+            data["y_coordinate"].to_numpy(),
+            data["track_uid"].to_numpy(),
+            smoothing_window,
+        )
+        data = data.with_columns(
+            pl.Series("x_coordinate", x),
+            pl.Series("y_coordinate", y),
+        )
 
     data = data.with_columns(
         # Temporary: differences along the x and y axes

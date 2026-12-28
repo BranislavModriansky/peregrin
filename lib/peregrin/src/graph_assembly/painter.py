@@ -1055,7 +1055,10 @@ class Painter:
             return cls._color_by(data, color_by, color, **kw)
         elif color in ('random', 'random greys'):
             return cls._color(data, color, **kw)
-        elif (color in list(mcolors.CSS4_COLORS.keys()) or 
+        
+        if color == 'default':
+            color = '#235eb0'
+        if (color in list(mcolors.CSS4_COLORS.keys()) or 
               color in list(mcolors.BASE_COLORS.keys()) or
               color in list(mcolors.TABLEAU_COLORS.keys()) or
               color in list(mcolors.XKCD_COLORS.keys()) or
