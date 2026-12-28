@@ -70,10 +70,22 @@ class Calculator:
 
     def _catch_metadata(self, data):
         try:
-            self._timeinterval = resolve_timeinterval(data, self._timeinterval)
-            self._nframes = data.nframes
+            timeinterval = getattr(data, "timeinterval", None)
+            inferred_timeinterval = resolve_timeinterval(data)  # Compute the time interval from the data
+
+            if (inferred_timeinterval is not None and
+                inferred_timeinterval != timeinterval):
+                
+                log(f"Timeinterval stored in the metadata attribute <data.timeinterval> of the given DataFrame: {timeinterval}",
+                    f"differs from the timeinterval inferred from 'time_point' data: {inferred_timeinterval}", 
+                    f"Using inferred timeinterval: {inferred_timeinterval}.")
+                timeinterval = inferred_timeinterval
+
+            self._timeinterval = timeinterval
+
             self._timeunits = data.timeunits
             self._spatialunits = data.spatialunits
+            self._nframes = getattr(data, "nframes", self._nframes)
         except AttributeError:
             if (
                 self._timeunits != "<unresolved>" and
@@ -231,6 +243,11 @@ class Calculator:
 
         enriched : bool, default False
             Whether to enrich the DataFrame with cumulative per-trajectory-point metrics.
+
+        smoothing_window : int, optional
+            Trailing rolling-mean window applied independently to each track before
+            calculating metrics. The first and last coordinates of every track are
+            preserved; smoothing is disabled by default.
 
         Returns
         -------
@@ -533,6 +550,8 @@ class Calculator:
                         except Exception as e:
                             log(f"Failed to equate DataFrame to {to} after processing spots: {e}", class_='FailedError')
             case 'spots':
+                # if any(col for col in data_columns('spots', df) if col not in df.columns):
+                #     df = self.spots(df, enriched=True)
                 if any(col for col in data_columns('spots', df) if col not in df.columns):
                     log(f"Missing spots columns: {', '.join(col for col in data_columns('spots', df) if col not in df.columns)} -> process will most likely fail.", class_='DataWarning')
             case _:
@@ -543,7 +562,7 @@ class Calculator:
 
     def category_columns(
         self,
-        df: pl.DataFrame, 
+        df: Optional[pl.DataFrame] = None, 
         *, 
         inverse: bool = False, 
         exclude: Optional[list[str]] = None, 
