@@ -90,7 +90,7 @@ def test_playground_logged_fallbacks_are_visible_in_the_widget(capsys):
     })
     plot = response["plot"]
     assert plot["point_size"] == 2.4
-    assert plot["cmap"] == "magma"
+    assert plot["cmap"] == "rainbow"
     assert plot["background"] == "#f0f0f0"
     assert plot["hist_bins"] is None
     assert "using" in plot["notice"].lower()
@@ -207,7 +207,7 @@ def test_playground_serves_continuous_colormaps_and_plot_data():
 
         with urlopen(f"{url}/api/plot?cmap=Accent") as response:
             fallback = json.load(response)["plot"]
-        assert fallback["cmap"] == "magma"
+        assert fallback["cmap"] == "rainbow"
         assert "continuous" in fallback["notice"].lower()
     finally:
         server.shutdown()

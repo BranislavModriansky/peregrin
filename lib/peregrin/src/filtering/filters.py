@@ -425,7 +425,7 @@ class Filter:
         
             *additional keyword arguments:*
 
-        cmap : str, default "magma"
+        cmap : str, default "rainbow"
             Colormap to use for the plot
 
         figsize : tuple[float, float] | None
@@ -440,7 +440,7 @@ class Filter:
             - **size** *(float)* - size of the scatter points.
             - **alpha** *(float)* - transparency of the scatter points.
             - **marker** *(str)* - marker style for the scatter points.
-            - **bw** *(float)* - multiplier for the automatic density bandwidth, default 1.
+            - **bw** *(float)* - multiplier for histogram smoothing, default 1.
 
         background : str, default ...
             Background color for the plot.
@@ -457,6 +457,7 @@ class Filter:
         if not self._valid:
             report("Cannot plot an invalid filter.", class_=ValueError)
             return None
+        
         resample_n = resample_n or (50000 if self._y is None else 5000)
         notices = list(self._option_notices)
 
@@ -473,6 +474,7 @@ class Filter:
 
         log_x = log is True or log == "x"
         log_y = self._y is not None and (log is True or log == "y")
+        
         if not _validate_gate_scale(self._selection, log_x, log_y):
             self.set_selection(None)
             message = "Selection cleared because it is incompatible with the logarithmic axes."
@@ -492,7 +494,7 @@ class Filter:
         scatter_alpha = scatter_kw.get("alpha", 0.8)
         scatter_marker = scatter_kw.get("marker", "x")
         bw_factor = scatter_kw.get("bw", 1)
-        cmap = self.kw.get("cmap", "magma")
+        cmap = self.kw.get("cmap", "rainbow")
         grid = self.kw.get("grid", True)
         grid_width = self.kw.get("grid_width", 1)
 
@@ -503,8 +505,8 @@ class Filter:
             use_default("<seed> must be a non-negative integer. Using 42.")
             seed = 42
         if not isinstance(cmap, str) or cmap not in available_colormaps():
-            use_default("<cmap> must be a supported continuous colormap. Using 'magma'.")
-            cmap = "magma"
+            use_default("<cmap> must be a supported continuous colormap. Using 'rainbow'.")
+            cmap = "rainbow"
         if bins is not None and (not isinstance(bins, int) or bins < 1):
             use_default("<hist_kw['bins']> must be a positive integer. Using automatic bins.")
             bins = None
@@ -676,7 +678,7 @@ class Filter:
         scatter_kw : dict, optional
             Scatter options: ``size`` (positive float), ``alpha`` (0 to 1),
             ``marker`` (o, s, ^, v, <, >, D, d, x, +, ., *), and ``bw``
-            (a positive multiplier of the automatic density bandwidth).
+            (a positive multiplier for histogram smoothing).
         background : str, default '#f0f0f0'
             Plot background color.
         grid : bool, default True
@@ -688,17 +690,15 @@ class Filter:
 
             *additional keyword arguments:*
 
-        cmap : str, default "magma"
+        cmap : str, default "rainbow"
             Colormap to use for the plot
 
         figsize : tuple[float, float] | None
             Size of the plot in inches.
         """
-        if not self._valid:
-            report("Cannot display an invalid filter.", class_=ValueError)
-            return self
         self._resolve_kw(kw)
         payload = self._plot(resample_n=resample_n, log=log, seed=seed)
+        
         if payload is None:
             return self
 

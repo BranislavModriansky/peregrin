@@ -291,7 +291,7 @@ def test_invalid_bandwidth_is_logged_and_defaults_to_one(tracks, bw, capsys):
         ({"grid_width": -1}, "grid_width", 1.0),
         ({"background": "not-a-color"}, "background", "#f0f0f0"),
         ({"grid_color": None}, "grid_color", "#f9f9f9"),
-        ({"cmap": "not-a-colormap"}, "cmap", "magma"),
+        ({"cmap": "not-a-colormap"}, "cmap", "rainbow"),
         ({"figsize": (-1, float("nan"))}, "size", [6.0, 3.0]),
     ],
 )

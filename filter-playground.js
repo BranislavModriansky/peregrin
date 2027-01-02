@@ -374,7 +374,7 @@ async function start() {
       option.textContent = name;
       return option;
     }));
-    colourMap.value = "magma";
+    colourMap.value = "rainbow";
     await mount();
     window.setInterval(watchPythonSource, 1000);
   } catch (error) {

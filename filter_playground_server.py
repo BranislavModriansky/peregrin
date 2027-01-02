@@ -214,7 +214,7 @@ def _plot_options(query: dict[str, list[str]]) -> dict[str, Any]:
     if (width is None) != (height is None):
         fallback("Set both figure dimensions. Using the default figure size.")
         width, height = None, None
-    cmap = get("cmap", "magma")
+    cmap = get("cmap", "rainbow")
     marker = get("marker", "o")
     background, grid_color = get("background", "#f0f0f0"), get("grid_color", "#f9f9f9")
 

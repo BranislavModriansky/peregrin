@@ -37,11 +37,10 @@ Colors accept Matplotlib color strings.
 `calculator.get_range(data, metric, extend=lambda a: ...)` accepts a callable
 that returns padding in the same units as `data`; pass two callables for
 different lower and upper padding. The filter uses 5% of the data span per
-side, calculated in log space for logarithmic axes. Scatter colors use a
-continuous 2D Gaussian density estimate based on the displayed sample rather
-than the padded axes.
-Set `scatter_kw={"bw": 1.5}` to multiply the automatic bandwidth by 1.5;
-larger values smooth the density more. The default multiplier is 1.
+side, calculated in log space for logarithmic axes. The 2D scatter uses a
+smoothed histogram with equal-event-probability contour levels, based on the
+displayed sample rather than the padded axes. The default colormap is `rainbow`.
+Set `scatter_kw={"bw": 1.5}` to increase histogram smoothing; the default is 1.
 
 In the plot, click to add polygon vertices and click the first vertex to close
 the gate. Drag a vertex to move it, click it to remove it (at least three must

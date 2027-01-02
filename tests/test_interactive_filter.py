@@ -236,7 +236,7 @@ def test_unknown_colormap_logs_and_uses_default(capsys):
     for name in ("not_a_colormap", "not_a_colormap_r", "viridis_r_r", None):
         selector._resolve_kw({"cmap": name})
         chart = selector._plot()
-        assert chart["cmap"] == "magma"
+        assert chart["cmap"] == "rainbow"
         assert "continuous" in chart["notice"]
     assert "ValueError" in capsys.readouterr().out
 
