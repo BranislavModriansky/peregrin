@@ -311,24 +311,28 @@ class PeregrinInputDF(_plWrapper):
 class PeregrinDF(_plWrapper):
     """Polars DataFrame carrying immutable Peregrin metadata."""
 
-    __slots__ = ("_timeunits", "_spatialunits", "_timeinterval")
+    __slots__ = ("_timeunits", "_spatialunits", "_timeinterval", "_nframes")
     _METADATA_ATTRIBUTES = frozenset({
         "timeunits", 
         "spatialunits", 
         "timeinterval", 
+        "nframes",
         "_timeunits", 
         "_spatialunits", 
-        "_timeinterval"
+        "_timeinterval",
+        "_nframes"
     })
 
     def __init__(
         self,
         df: pl.DataFrame | PeregrinInputDF,
         /,
+        nframes: int = None,
         timeunits: str = None,
         spatialunits: str = None,
         timeinterval: float = None
     ):
+        _nframes = nframes if nframes is not None else getattr(df, "nframes", None)
         _timeunits = timeunits if timeunits is not None else getattr(df, "timeunits", None)
         _spatialunits = spatialunits if spatialunits is not None else getattr(df, "spatialunits", None)
         _timeinterval = timeinterval if timeinterval is not None else getattr(df, "timeinterval", None)
@@ -337,6 +341,7 @@ class PeregrinDF(_plWrapper):
             log("PeregrinDF requires a Polars DataFrame or a compatible input.", class_=TypeError)
 
         super().__init__(df)
+        object.__setattr__(self, "_nframes", _nframes)
         object.__setattr__(
             self,
             "_timeunits",
@@ -357,6 +362,14 @@ class PeregrinDF(_plWrapper):
         if name in self._METADATA_ATTRIBUTES:
             raise AttributeError(f"{name} is immutable on PeregrinDF.")
         super().__setattr__(name, value)
+
+    @property
+    def nframes(self) -> Optional[int]:
+        return self._nframes
+
+    @nframes.setter
+    def nframes(self, value: int):
+        object.__setattr__(self, "_nframes", value)
 
     @property
     def timeunits(self) -> Optional[str]:

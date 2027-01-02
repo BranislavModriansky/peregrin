@@ -128,27 +128,24 @@ class Calculator:
     def get_unit_conversion_factor(self, from_unit: str, to_unit: str) -> float:
         return get_unit_conversion_factor(from_unit, to_unit)
 
-    def get_units(self, column: str) -> str:
-        return MetricMap(metadata=self.metadata).get_units(column)
+    def get_units(self, data, column: str) -> str:
+        return MetricMap(data).get_units(column)
 
     def get_readable_name(self, column: str) -> str:
         return MetricMap.get_readable_name(column)
 
+    @staticmethod
     def get_range(
-        self, 
-        series: Optional[pl.Series] = None, 
-        /, 
-        metric: Optional[str] = None, 
         a: Optional[np.ndarray] = None,
+        metric: Optional[str] = None,
         *,
-        shift_max: Optional[callable] = None,
-        shift_min: Optional[callable] = None
+        extend: Optional[callable | tuple[callable, callable]] = None,
+        true_range: bool = True
     ) -> tuple[float, float]:
-        return MetricMap.get_range(series, metric, a, shift_max=shift_max, shift_min=shift_min)
+        return MetricMap.get_range(a, metric, extend=extend, true_range=true_range)
 
-    def get_label(self, column: str) -> str:
-        return MetricMap(metadata=self.metadata).get_label(column)
-    
+    def get_label(self, data, column: str) -> str:
+        return MetricMap(data).get_label(column)
 
     @property
     def default_categories(self) -> tuple[str, ...]:

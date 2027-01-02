@@ -148,8 +148,8 @@ class ColormeshTS(_BaseTS):
             color  = self.kw.get("text_color", "white" if dark_bg else "black"),
             weight = self.kw.get("label_weight", "normal")
         )
-        ax.set_xlim(calc.get_range(metric = x_col, a = x_edges))
-        ax.set_ylim(calc.get_range(metric = metric, a = y_edges, shift_max = lambda x: x * 1.05))
+        ax.set_xlim(calc.get_range(x_edges, x_col))
+        ax.set_ylim(calc.get_range(y_edges, metric, shift_max = lambda x: x * 1.05))
 
         self._add_cbar(ax, cmap, fraction.min(), fraction.max())
 

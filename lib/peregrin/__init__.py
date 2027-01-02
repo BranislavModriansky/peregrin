@@ -2,6 +2,7 @@ from functools import lru_cache
 from .src.messages import logger, exceptions
 
 from .src.data_handling import PeregrinDF, load_data, make_tree
+from .src.filtering import Filter, filter
 from .src.object_interface import create_object
 from .src.computing import (
     Calculator,

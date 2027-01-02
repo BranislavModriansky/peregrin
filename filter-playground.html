@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Peregrin Filter Playground</title>
+    <link rel="stylesheet" href="./filter-playground.css" />
+    <link rel="stylesheet" href="./lib/peregrin/src/filtering/_filter.css" />
+    <script type="module" src="./filter-playground.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="playground-header">
+        <div>
+          <p class="eyebrow">LOCAL DEVELOPMENT</p>
+          <h1>Filter playground</h1>
+          <p class="intro">
+            The plot and gate calculations run through the Python filter module.
+            Save Python, JavaScript, or CSS changes to refresh the preview.
+          </p>
+        </div>
+        <div class="source-links">
+          <a class="source-link" href="./lib/peregrin/src/filtering/filters.py" target="_blank" rel="noreferrer">Python filter ↗</a>
+          <a class="source-link" href="./lib/peregrin/src/filtering/_filter.js" target="_blank" rel="noreferrer">Chart JavaScript ↗</a>
+        </div>
+      </header>
+
+      <aside class="python-server-note">
+        <strong>Start the Python backend first:</strong>
+        run <code>python filter_playground_server.py</code> from the repository root,
+        then open this file with Live Server.
+      </aside>
+
+      <form id="playground-settings" class="playground-controls" aria-label="Playground settings">
+        <div class="settings-heading">
+          <div class="mode-switch" role="group" aria-label="Plot dimension">
+            <button type="button" class="mode-button is-active" data-mode="2d">2D polygon</button>
+            <button type="button" class="mode-button" data-mode="1d">1D range</button>
+          </div>
+          <button type="button" class="regenerate-button" id="regenerate">New data</button>
+        </div>
+
+        <div class="settings-grid">
+          <label class="control"><span>X metric</span>
+            <select id="metric-x">
+              <option value="speed_sd" selected>Speed SD</option>
+              <option value="speed_mean">Mean speed</option>
+              <option value="track_displacement">Track displacement</option>
+            </select>
+          </label>
+          <label class="control" id="metric-y-control"><span>Y metric</span>
+            <select id="metric-y">
+              <option value="track_displacement" selected>Track displacement</option>
+              <option value="speed_sd">Speed SD</option>
+              <option value="speed_mean">Mean speed</option>
+            </select>
+          </label>
+          <label class="control"><span>Log scale</span>
+            <select id="log-scale">
+              <option value="false" selected>Linear</option>
+              <option value="true">Both axes (x for 1D)</option>
+              <option value="x">X axis</option>
+              <option value="y">Y axis</option>
+            </select>
+          </label>
+          <label class="control"><span>Resample count</span>
+            <input id="sample-size" type="number" min="1" step="1" value="5000" required />
+          </label>
+          <label class="control"><span>Sample seed</span>
+            <input id="sample-seed" type="number" min="0" step="1" value="41" required />
+          </label>
+          <label class="control"><span>Data seed</span>
+            <input id="data-seed" type="number" min="0" step="1" value="41" required />
+          </label>
+          <label class="control"><span>Debounce (ms)</span>
+            <input id="debounce-ms" type="number" min="0" step="1" value="160" required />
+          </label>
+          <label class="control"><span>Colormap</span><select id="colour-map"></select></label>
+          <label class="control"><span>Width (in, optional)</span>
+            <input id="figure-width" type="number" min="0.1" step="0.1" placeholder="Auto" />
+          </label>
+          <label class="control"><span>Height (in, optional)</span>
+            <input id="figure-height" type="number" min="0.1" step="0.1" placeholder="Auto" />
+          </label>
+          <label class="control"><span>Histogram bins</span>
+            <input id="hist-bins" type="number" min="1" step="1" placeholder="Auto" />
+          </label>
+          <label class="control"><span>Point size</span>
+            <input id="point-size" type="number" min="0.1" step="0.1" value="2.4" required />
+          </label>
+          <label class="control"><span>Point alpha</span>
+            <input id="point-alpha" type="number" min="0" max="1" step="0.05" value="0.8" required />
+          </label>
+          <label class="control"><span>Density bandwidth</span>
+            <input id="point-bw" type="number" min="0.01" step="0.1" value="1" required />
+          </label>
+          <label class="control"><span>Point marker</span>
+            <select id="point-marker">
+              <option value="o">Circle (o)</option><option value="s">Square (s)</option>
+              <option value="^">Triangle up (^)</option><option value="v">Triangle down (v)</option>
+              <option value="&lt;">Triangle left (&lt;)</option><option value="&gt;">Triangle right (&gt;)</option>
+              <option value="D">Diamond (D)</option><option value="d">Thin diamond (d)</option>
+              <option value="x">Cross (x)</option><option value="+">Plus (+)</option>
+              <option value=".">Point (.)</option><option value="*">Star (*)</option>
+            </select>
+          </label>
+          <label class="control"><span>Background</span>
+            <input id="background" type="text" value="#f0f0f0" required />
+          </label>
+          <label class="control"><span>Grid color</span>
+            <input id="grid-color" type="text" value="#f9f9f9" required />
+          </label>
+          <label class="control"><span>Grid width</span>
+            <input id="grid-width" type="number" min="0" step="0.1" value="1" required />
+          </label>
+          <label class="check-control"><input id="grid-enabled" type="checkbox" checked /> Show grid</label>
+          <label class="check-control"><input id="auto-apply" type="checkbox" checked /> Automatically apply</label>
+        </div>
+        <button type="button" id="apply-selection" class="regenerate-button" hidden disabled>Apply selection</button>
+      </form>
+
+      <section class="chart-card" aria-label="Interactive track filter">
+        <div id="chart"></div>
+        <output id="selection-result" aria-live="polite"></output>
+        <div id="playground-error" class="playground-error" role="alert" hidden>
+          <div id="error-origin"></div>
+          <details id="error-details" open>
+            <summary>Error details</summary>
+            <pre id="error-traceback"></pre>
+          </details>
+        </div>
+      </section>
+
+      <p class="playground-note">
+        Drag to select and move gates. Click an existing polygon vertex to remove it,
+        or click an edge or outside the polygon to add one. Scroll to zoom; use
+        Shift+drag or middle-drag to pan. Selection updates are debounced.
+      </p>
+
+      <section class="tracks-card" aria-label="Filtered tracks">
+        <div class="tracks-heading"><h2>Filtered tracks</h2><span id="tracks-status"></span></div>
+        <div class="tracks-scroll">
+          <table><thead id="tracks-head"></thead><tbody id="tracks-body"></tbody></table>
+        </div>
+        <div class="tracks-pagination">
+          <button type="button" id="tracks-previous" disabled>Previous</button>
+          <span id="tracks-page"></span>
+          <button type="button" id="tracks-next" disabled>Next</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
